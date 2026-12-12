@@ -2,6 +2,8 @@ package dev.tearsmilk.alfheim;
 
 import dev.tearsmilk.alfheim.block.BlockManager;
 import dev.tearsmilk.alfheim.physics.PhysicsRuntime;
+import dev.tearsmilk.alfheim.ragdoll.RagdollListener;
+import dev.tearsmilk.alfheim.ragdoll.RagdollManager;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
@@ -11,6 +13,7 @@ public final class Alfheim extends JavaPlugin {
     private Settings settings;
     private PhysicsRuntime runtime;
     private BlockManager blocks;
+    private RagdollManager ragdolls;
     private BukkitTask task;
 
     @Override
@@ -29,6 +32,9 @@ public final class Alfheim extends JavaPlugin {
         blocks = new BlockManager(this, runtime);
         blocks.cleanupStray();
         Bukkit.getPluginManager().registerEvents(new PhysListener(this, runtime, blocks), this);
+        ragdolls = new RagdollManager(this, runtime, blocks, getConfig());
+        blocks.addModule(ragdolls);
+        Bukkit.getPluginManager().registerEvents(new RagdollListener(this, ragdolls, blocks), this);
         AlfheimCommand cmd = new AlfheimCommand(this);
         var pc = getCommand("alfheim");
         if (pc != null) { pc.setExecutor(cmd); pc.setTabCompleter(cmd); }
@@ -45,6 +51,7 @@ public final class Alfheim extends JavaPlugin {
     public void onDisable() {
         if (task != null) task.cancel();
         if (blocks != null) {
+            try { blocks.shutdownModules(); } catch (Throwable t) { getLogger().warning("modules: " + t); }
             try { blocks.solidifyAll(); } catch (Throwable t) { getLogger().warning("solidify: " + t); }
         }
         if (runtime != null) runtime.shutdown();
@@ -54,9 +61,11 @@ public final class Alfheim extends JavaPlugin {
         reloadConfig();
         settings = Settings.load(getConfig());
         if (runtime != null) runtime.reconfigure(settings);
+        if (ragdolls != null) ragdolls.reload(getConfig());
     }
 
     public PhysicsRuntime runtime() { return runtime; }
     public BlockManager blocks() { return blocks; }
+    public RagdollManager ragdolls() { return ragdolls; }
     public Settings settings() { return settings; }
 }

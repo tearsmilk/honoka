@@ -5,6 +5,7 @@ import com.github.stephengold.joltjni.RVec3;
 import com.github.stephengold.joltjni.Vec3;
 import com.github.stephengold.joltjni.enumerate.EActivation;
 import dev.tearsmilk.alfheim.Settings;
+import dev.tearsmilk.alfheim.physics.PhysicsModule;
 import dev.tearsmilk.alfheim.physics.PhysicsRuntime;
 import dev.tearsmilk.alfheim.physics.PhysicsWorld;
 import java.util.ArrayList;
@@ -49,6 +50,7 @@ public final class BlockManager {
     private final List<PhysBlock> blocks = new ArrayList<>();
     private final Map<UUID, PhysBlock> byEntity = new HashMap<>();
     private final Map<UUID, Hold> holds = new HashMap<>();
+    private final List<PhysicsModule> modules = new ArrayList<>();
     private int nextId;
     private long tick;
 
@@ -75,6 +77,38 @@ public final class BlockManager {
     }
 
     private Settings cfg() { return rt.cfg(); }
+
+    // ------------------------------------------------------------------ модули
+
+    /** Подключить модуль: preStep — перед шагом Jolt, postStep — после, в том же тике. */
+    public void addModule(PhysicsModule m) {
+        if (m != null && !modules.contains(m)) modules.add(m);
+    }
+
+    public void removeModule(PhysicsModule m) { modules.remove(m); }
+
+    /** Остановить модули (до solidifyAll и остановки физики). */
+    public void shutdownModules() {
+        for (PhysicsModule m : new ArrayList<>(modules)) {
+            try {
+                m.shutdown();
+            } catch (Throwable t) {
+                plugin.getLogger().log(java.util.logging.Level.WARNING, "ошибка остановки модуля " + m.getClass().getSimpleName(), t);
+            }
+        }
+        modules.clear();
+    }
+
+    private void runModules(boolean pre) {
+        for (int i = 0; i < modules.size(); i++) {
+            PhysicsModule m = modules.get(i);
+            try {
+                if (pre) m.preStep(tick); else m.postStep(tick);
+            } catch (Throwable t) {
+                plugin.getLogger().log(java.util.logging.Level.SEVERE, "ошибка модуля " + m.getClass().getSimpleName(), t);
+            }
+        }
+    }
 
     public int count() { return blocks.size(); }
     public long currentTick() { return tick; }
@@ -358,6 +392,8 @@ public final class BlockManager {
             pw.players.update(ps, pushPoints, n, tick, c.playerPush);
         }
 
+        runModules(true);
+
         for (PhysicsWorld pw : rt.worlds()) pw.step(c);
 
         // чтение результатов и рендер
@@ -386,6 +422,8 @@ public final class BlockManager {
             pw.collision.verify(tick, c.sectionVerify, 200);
             if (tick % 20 == 0) pw.collision.evict(tick, c.sectionIdle);
         }
+
+        runModules(false);
     }
 
     private void holdStep(Settings c) {

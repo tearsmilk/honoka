@@ -21,7 +21,7 @@ import org.bukkit.util.Vector;
 
 public final class AlfheimCommand implements TabExecutor {
     private static final List<String> SUBS = List.of("spawn", "spawnat", "convert", "wand", "explode",
-            "gravity", "solidify", "clear", "stats", "reload");
+            "gravity", "solidify", "clear", "stats", "reload", "ragdoll");
     private final Alfheim plugin;
 
     AlfheimCommand(Alfheim plugin) { this.plugin = plugin; }
@@ -116,6 +116,11 @@ public final class AlfheimCommand implements TabExecutor {
                 }
                 msg(s, "самотест: " + rt.selfTest());
             }
+            case "ragdoll" -> {
+                if (!(s instanceof Player p)) { msg(s, "только игрок"); return true; }
+                if (a.length > 1 && a[1].equalsIgnoreCase("clear")) { msg(s, "кукол убрано: <white>" + plugin.ragdolls().clear()); return true; }
+                plugin.ragdolls().commandSpawn(p, a.length > 1 ? a[1] : null, t -> msg(s, t));
+            }
             case "reload" -> { plugin.reloadSettings(); msg(s, "конфиг перечитан"); }
             default -> msg(s, "<red>неизвестно: " + sub);
         }
@@ -141,6 +146,7 @@ public final class AlfheimCommand implements TabExecutor {
     @Override
     public List<String> onTabComplete(CommandSender s, Command cmd, String label, String[] a) {
         if (a.length == 1) return SUBS.stream().filter(x -> x.startsWith(a[0].toLowerCase(Locale.ROOT))).toList();
+        if (a.length == 2 && a[0].equalsIgnoreCase("ragdoll")) return null;
         if (a.length == 2 && a[0].equalsIgnoreCase("spawn")) {
             String pre = a[1].toLowerCase(Locale.ROOT);
             List<String> out = new ArrayList<>();

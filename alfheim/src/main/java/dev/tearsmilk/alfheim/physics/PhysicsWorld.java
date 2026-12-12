@@ -6,6 +6,10 @@ import com.github.stephengold.joltjni.BodyInterface;
 import com.github.stephengold.joltjni.MassProperties;
 import com.github.stephengold.joltjni.PhysicsSettings;
 import com.github.stephengold.joltjni.PhysicsSystem;
+import com.github.stephengold.joltjni.TwoBodyConstraint;
+import com.github.stephengold.joltjni.TwoBodyConstraintRef;
+import com.github.stephengold.joltjni.TwoBodyConstraintSettings;
+import com.github.stephengold.joltjni.readonly.ConstCollisionGroup;
 import com.github.stephengold.joltjni.readonly.ConstShape;
 import com.github.stephengold.joltjni.enumerate.EActivation;
 import com.github.stephengold.joltjni.enumerate.EBodyType;
@@ -81,23 +85,36 @@ public final class PhysicsWorld {
         public float gravityFactor = 1f;
         public boolean pushable = true;
         public boolean active = true;
+        /** Слой объекта; -1 — по флагу pushable (PUSHABLE/MOVING). */
+        public int layer = -1;
+        /** Группа столкновений (например, части одного рэгдолла не сталкиваются между собой). */
+        public ConstCollisionGroup group;
+        /** Затухания; NaN — из конфига. */
+        public float linearDamping = Float.NaN;
+        public float angularDamping = Float.NaN;
     }
 
     public int createBody(BodySpec b, Settings cfg) {
-        if (!hasRoom()) return -1;
+        Body body = createBodyObject(b, cfg);
+        return body == null ? -1 : body.getId();
+    }
+
+    /** Как {@link #createBody}, но возвращает само тело (нужно для связей). null — не удалось. */
+    public Body createBodyObject(BodySpec b, Settings cfg) {
+        if (!hasRoom()) return null;
         BodyCreationSettings s = new BodyCreationSettings();
         MassProperties mp = new MassProperties();
         try {
             mp.setMass(Math.max(0.05f, b.mass));
             s.setShape(b.shape)
                     .setMotionType(EMotionType.Dynamic)
-                    .setObjectLayer(b.pushable ? Layers.PUSHABLE : Layers.MOVING)
+                    .setObjectLayer(b.layer >= 0 ? b.layer : (b.pushable ? Layers.PUSHABLE : Layers.MOVING))
                     .setPosition(b.x, b.y, b.z)
                     .setRotation(b.qx, b.qy, b.qz, b.qw)
                     .setFriction(b.friction)
                     .setRestitution(b.restitution)
-                    .setLinearDamping(cfg.linearDamping)
-                    .setAngularDamping(cfg.angularDamping)
+                    .setLinearDamping(Float.isNaN(b.linearDamping) ? cfg.linearDamping : b.linearDamping)
+                    .setAngularDamping(Float.isNaN(b.angularDamping) ? cfg.angularDamping : b.angularDamping)
                     .setGravityFactor(b.gravityFactor)
                     .setMotionQuality(EMotionQuality.LinearCast)
                     .setAllowSleeping(true)
@@ -106,13 +123,13 @@ public final class PhysicsWorld {
                     .setMaxLinearVelocity(Math.max(5f, cfg.maxSpeed))
                     .setOverrideMassProperties(EOverrideMassProperties.CalculateInertia)
                     .setMassPropertiesOverride(mp);
+            if (b.group != null) s.setCollisionGroup(b.group);
             Body body = bi.createBody(s);
-            int id = body.getId();
-            bi.addBody(id, b.active ? EActivation.Activate : EActivation.DontActivate);
-            return id;
+            bi.addBody(body.getId(), b.active ? EActivation.Activate : EActivation.DontActivate);
+            return body;
         } catch (Throwable t) {
             rt.warn("не удалось создать тело: " + t);
-            return -1;
+            return null;
         } finally {
             s.close();
             mp.close();
@@ -124,6 +141,34 @@ public final class PhysicsWorld {
         bi.removeBody(id);
         bi.destroyBody(id);
     }
+
+    /** Создать связь между телами и добавить её в мир. Держи ссылку до {@link #removeConstraint}. */
+    public TwoBodyConstraintRef addConstraint(TwoBodyConstraintSettings settings, Body a, Body b) {
+        try {
+            TwoBodyConstraint c = settings.create(a, b);
+            TwoBodyConstraintRef ref = c.toRef();
+            sys.addConstraint(ref);
+            return ref;
+        } catch (Throwable t) {
+            rt.warn("не удалось создать связь: " + t);
+            return null;
+        }
+    }
+
+    /** Убрать связь из мира (до удаления её тел). */
+    public void removeConstraint(TwoBodyConstraintRef ref) {
+        if (ref == null) return;
+        try {
+            sys.removeConstraint(ref.getPtr());
+        } finally {
+            ref.close();
+        }
+    }
+
+    /** Сам PhysicsSystem — для модулей, которым нужно больше, чем даёт ядро. */
+    public PhysicsSystem system() { return sys; }
+
+    public PhysicsRuntime runtime() { return rt; }
 
     void destroy() {
         players.destroyAll();

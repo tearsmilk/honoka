@@ -46,3 +46,22 @@ explosions:
   power: 1.0
   # радиус толчка существующих физблоков = сила взрыва * это
   push-radius-mul: 2.0
+
+ragdolls:
+  # кукла при смерти (игроки и мобы-гуманоиды: зомби, скелеты, иллагеры, пиглины…)
+  on-death: true
+  players: true
+  mobs: true
+  # убирать тело моба сразу (вместо ванильного падения набок)
+  hide-mob-body: true
+  # время жизни куклы, тиков; потом — «пуф»
+  lifetime-ticks: 400
+  # время жизни куклы из /alf ragdoll
+  command-lifetime-ticks: 1200
+  # максимум кукол на сервере (старые исчезают)
+  max: 30
+  # скорость отлёта от удара и от взрыва, блоков/с
+  launch-speed: 7.0
+  explosion-launch: 14.0
+  # красить тело под скин игрока (скачивается PNG скина с textures.minecraft.net)
+  skin-colors: true
