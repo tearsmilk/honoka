@@ -87,6 +87,22 @@ public final class BlockManager {
 
     public void removeModule(PhysicsModule m) { modules.remove(m); }
 
+    // ------------------------------------------------------------------ общий захват
+
+    private final List<java.util.function.Predicate<Player>> holdChecks = new ArrayList<>();
+
+    /** Модуль сообщает, держит ли игрок его объект (рэгдолл, структуру, верёвку…). */
+    public void addHoldCheck(java.util.function.Predicate<Player> check) { holdChecks.add(check); }
+
+    /** Держит ли игрок что-либо в любом модуле (включая физблоки). */
+    public boolean isBusy(Player p) {
+        if (isHolding(p)) return true;
+        for (java.util.function.Predicate<Player> c : holdChecks) {
+            try { if (c.test(p)) return true; } catch (Throwable ignored) {}
+        }
+        return false;
+    }
+
     /** Остановить модули (до solidifyAll и остановки физики). */
     public void shutdownModules() {
         for (PhysicsModule m : new ArrayList<>(modules)) {
