@@ -39,7 +39,9 @@ import org.bukkit.SoundCategory;
 import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.TileState;
+import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Orientable;
 import org.bukkit.block.data.type.Leaves;
@@ -49,6 +51,7 @@ import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Interaction;
 import org.bukkit.entity.Player;
+import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.util.BoundingBox;
@@ -76,6 +79,12 @@ public final class StructureManager implements PhysicsModule {
     private StructureConfig cfg;
     private int nextId;
     private long tick;
+    /** Идёт проверка прав через BlockBreakEvent — своё же событие не должно снова валить дерево. */
+    private boolean checkingBreaks;
+    private static final BlockFace[] FACES = {BlockFace.UP, BlockFace.DOWN, BlockFace.NORTH, BlockFace.SOUTH,
+            BlockFace.EAST, BlockFace.WEST};
+    /** Дисплеи переставляются, когда ЦМ ушёл от якоря дальше этого (или в другой чанк). */
+    private static final double REANCHOR = 8.0;
 
     private final Quat tmpRot = new Quat();
     private final Vec3 tmpVel = new Vec3();
@@ -90,6 +99,7 @@ public final class StructureManager implements PhysicsModule {
         this.plugin = plugin;
         this.rt = rt;
         this.bm = bm;
+        bm.addHoldCheck(this::isHolding);
     }
 
     /** Конфиг перечитывается сам после /alf reload (getConfig() отдаёт новый объект). */
@@ -141,11 +151,35 @@ public final class StructureManager implements PhysicsModule {
         if (!pw.hasRoom()) return null;
         RigidStructure s = new RigidStructure(nextId++, pw, kind, parts);
         if (!buildBody(s, minX, minY, minZ, vel, spin)) return null;
+        Set<Long> taken = new HashSet<>(blocks.size() * 2);
+        for (Block b : blocks) taken.add(wkey(b.getX(), b.getY(), b.getZ()));
         for (Block b : blocks) b.setType(Material.AIR, false);
-        pw.collision.markDirtyBox(minX, minY, minZ, maxX, maxY, maxZ);
+        dropDetached(w, blocks, taken);
+        pw.collision.markDirtyBox(minX - 1, minY - 1, minZ - 1, maxX + 1, maxY + 1, maxZ + 1);
         spawnEntities(s);
         list.add(s);
         return s;
+    }
+
+    /**
+     * Соседи поднятых блоков, потерявшие опору (факелы, лестницы, лианы, какао, таблички, вторая половина двери…),
+     * ломаются как при обычном разрушении — с дропом и обновлением физики дальше по цепочке.
+     */
+    private static void dropDetached(World w, Collection<Block> blocks, Set<Long> taken) {
+        Set<Long> checked = new HashSet<>();
+        for (Block b : blocks) {
+            for (BlockFace f : FACES) {
+                int x = b.getX() + f.getModX(), y = b.getY() + f.getModY(), z = b.getZ() + f.getModZ();
+                if (y < w.getMinHeight() || y >= w.getMaxHeight() || !w.isChunkLoaded(x >> 4, z >> 4)) continue;
+                long k = wkey(x, y, z);
+                if (taken.contains(k) || !checked.add(k)) continue;
+                Block n = w.getBlockAt(x, y, z);
+                if (n.getType().isAir()) continue;
+                try {
+                    if (!n.getBlockData().isSupported(n)) n.breakNaturally();
+                } catch (Throwable ignored) { }
+            }
+        }
     }
 
     private static float[] boxesOf(BlockData data, Location at) {
@@ -225,12 +259,13 @@ public final class StructureManager implements PhysicsModule {
                 subs.add(bs);
                 cs.addShape(b[0], b[1], b[2], bs);
             }
-            ShapeResult res = cs.create();
-            if (res.hasError()) {
-                plugin.getLogger().warning("[structures] форма не создана: " + res.getError());
-                return null;
+            try (ShapeResult res = cs.create()) {
+                if (res.hasError()) {
+                    plugin.getLogger().warning("[structures] форма не создана: " + res.getError());
+                    return null;
+                }
+                return res.get();
             }
-            return res.get();
         } catch (Throwable t) {
             plugin.getLogger().warning("[structures] форма не создана: " + t);
             return null;
@@ -292,34 +327,73 @@ public final class StructureManager implements PhysicsModule {
     }
 
     private void spawnEntities(RigidStructure s) {
-        World w = s.pw.world;
-        Location at = new Location(w, s.x, s.y, s.z);
-        for (RigidStructure.Part p : s.parts) {
-            Vector3f tr = new Vector3f(p.lx - s.comX, p.ly - s.comY, p.lz - s.comZ);
-            p.display = w.spawn(at, BlockDisplay.class, d -> {
-                d.setBlock(p.data);
-                d.setPersistent(false);
-                d.addScoreboardTag(BlockManager.TAG);
-                d.addScoreboardTag(TAG);
-                d.setTeleportDuration(1);
-                d.setInterpolationDelay(0);
-                d.setInterpolationDuration(1);
-                d.setTransformation(new Transformation(tr, new Quaternionf(), ONE, new Quaternionf()));
-            });
-            byEntity.put(p.display.getUniqueId(), s);
-        }
-        Vector3f off = new Vector3f();
+        s.ax = s.x; s.ay = s.y; s.az = s.z;
+        Quaternionf q = new Quaternionf(s.rot);
+        for (RigidStructure.Part p : s.parts) spawnDisplay(s, p, q);
         for (RigidStructure.Part p : pickHitboxParts(s)) {
-            s.offset(p, off);
-            p.hitbox = w.spawn(new Location(w, s.x + off.x, s.y + off.y - 0.5, s.z + off.z), Interaction.class, i -> {
-                i.setInteractionWidth(1.0f);
-                i.setInteractionHeight(1.0f);
-                i.setResponsive(true);
-                i.setPersistent(false);
-                i.addScoreboardTag(BlockManager.TAG);
-                i.addScoreboardTag(TAG);
-            });
-            byEntity.put(p.hitbox.getUniqueId(), s);
+            p.wantsHitbox = true;
+            spawnHitbox(s, p);
+        }
+    }
+
+    /** Смещение дисплея от якоря: rot * (угол блока − ЦМ) + (ЦМ − якорь). */
+    private static Vector3f translation(RigidStructure s, RigidStructure.Part p, Quaternionf q) {
+        Vector3f tr = q.transform(new Vector3f(p.lx - s.comX, p.ly - s.comY, p.lz - s.comZ));
+        return tr.add((float) (s.x - s.ax), (float) (s.y - s.ay), (float) (s.z - s.az));
+    }
+
+    private void spawnDisplay(RigidStructure s, RigidStructure.Part p, Quaternionf q) {
+        World w = s.pw.world;
+        Transformation t = new Transformation(translation(s, p, q), new Quaternionf(q), ONE, new Quaternionf());
+        p.display = w.spawn(new Location(w, s.ax, s.ay, s.az), BlockDisplay.class, d -> {
+            d.setBlock(p.data);
+            d.setPersistent(false);
+            d.addScoreboardTag(BlockManager.TAG);
+            d.addScoreboardTag(TAG);
+            d.setTeleportDuration(1);
+            d.setInterpolationDelay(0);
+            d.setInterpolationDuration(1);
+            d.setTransformation(t);
+        });
+        byEntity.put(p.display.getUniqueId(), s);
+    }
+
+    private void spawnHitbox(RigidStructure s, RigidStructure.Part p) {
+        World w = s.pw.world;
+        Vector3f off = s.offset(p, new Vector3f());
+        double x = s.x + off.x, y = s.y + off.y - 0.5, z = s.z + off.z;
+        p.hitbox = w.spawn(new Location(w, x, y, z), Interaction.class, i -> {
+            i.setInteractionWidth(1.0f);
+            i.setInteractionHeight(1.0f);
+            i.setResponsive(true);
+            i.setPersistent(false);
+            i.addScoreboardTag(BlockManager.TAG);
+            i.addScoreboardTag(TAG);
+        });
+        p.hx = x; p.hy = y; p.hz = z;
+        byEntity.put(p.hitbox.getUniqueId(), s);
+    }
+
+    /** Пропавшие дисплеи/хитбоксы (выгрузка сущностей, /kill) пересоздаются, устаревшие UUID убираются. */
+    private void ensureEntities(RigidStructure s) {
+        World w = s.pw.world;
+        Quaternionf q = null;
+        Vector3f off = new Vector3f();
+        boolean anchorLoaded = w.isChunkLoaded((int) Math.floor(s.ax) >> 4, (int) Math.floor(s.az) >> 4);
+        for (RigidStructure.Part p : s.parts) {
+            if (p.detached) continue;
+            if (p.display == null || !p.display.isValid()) {
+                if (p.display != null) { byEntity.remove(p.display.getUniqueId()); p.display = null; }
+                if (anchorLoaded) {
+                    if (q == null) q = new Quaternionf(s.rot);
+                    spawnDisplay(s, p, q);
+                }
+            }
+            if (p.wantsHitbox && (p.hitbox == null || !p.hitbox.isValid())) {
+                if (p.hitbox != null) { byEntity.remove(p.hitbox.getUniqueId()); p.hitbox = null; }
+                s.offset(p, off);
+                if (w.isChunkLoaded((int) Math.floor(s.x + off.x) >> 4, (int) Math.floor(s.z + off.z) >> 4)) spawnHitbox(s, p);
+            }
         }
     }
 
@@ -373,7 +447,7 @@ public final class StructureManager implements PhysicsModule {
      */
     public void onLogBroken(Player p, Block broken) {
         StructureConfig c = cfg();
-        if (!c.enabled || !c.treeFelling || !rt.ready() || p.getGameMode() != GameMode.SURVIVAL) return;
+        if (checkingBreaks || !c.enabled || !c.treeFelling || !rt.ready() || p.getGameMode() != GameMode.SURVIVAL) return;
         if (!Tag.LOGS.isTagged(broken.getType())) return;
         World w = broken.getWorld();
         Set<Long> seen = new HashSet<>();
@@ -387,8 +461,11 @@ public final class StructureManager implements PhysicsModule {
             if (!Tag.LOGS.isTagged(start.getType()) || seen.contains(wkey(start.getX(), start.getY(), start.getZ()))) continue;
             List<Block> logs = floodLogs(start, seen, c.treeMaxBlocks);
             if (logs == null || grounded(logs, brokenKey)) continue;
+            if (list.size() >= c.max) return;
             List<Block> all = new ArrayList<>(logs);
             gatherLeaves(logs, seen, all, c.treeMaxBlocks);
+            all = breakable(p, all);
+            if (all.size() < 2) continue;
             Vector spin = new Vector(dir.getZ(), 0, -dir.getX()).multiply(c.treeTipSpeed);
             Vector vel = dir.clone().multiply(0.4);
             create(w, all, RigidStructure.Kind.TREE, vel, spin);
@@ -420,18 +497,48 @@ public final class StructureManager implements PhysicsModule {
         return out;
     }
 
-    /** Опора: под каким-то бревном твёрдый блок не из этой компоненты, не листва и не сломанный блок. */
+    /**
+     * Опора: рядом с каким-то бревном (любой из 26 соседей — снизу, сбоку, сверху) твёрдый блок не из этой
+     * компоненты, не листва и не сломанный блок. Балкон/люстра из брёвен на камне так не падают.
+     */
     private static boolean grounded(List<Block> logs, long brokenKey) {
         Set<Long> mine = new HashSet<>();
         for (Block b : logs) mine.add(wkey(b.getX(), b.getY(), b.getZ()));
+        World w = logs.get(0).getWorld();
         for (Block b : logs) {
-            long k = wkey(b.getX(), b.getY() - 1, b.getZ());
-            if (k == brokenKey || mine.contains(k)) continue;
-            Block below = b.getRelative(0, -1, 0);
-            Material m = below.getType();
-            if (m.isSolid() && !Tag.LEAVES.isTagged(m)) return true;
+            for (int[] d : N26) {
+                int x = b.getX() + d[0], y = b.getY() + d[1], z = b.getZ() + d[2];
+                if (y < w.getMinHeight() || y >= w.getMaxHeight()) continue;
+                // незагруженный сосед — опоры не видно, считаем опорой (не валим вслепую)
+                if (!w.isChunkLoaded(x >> 4, z >> 4)) return true;
+                long k = wkey(x, y, z);
+                if (k == brokenKey || mine.contains(k)) continue;
+                Material m = w.getBlockAt(x, y, z).getType();
+                if (m.isSolid() && !Tag.LEAVES.isTagged(m)) return true;
+            }
         }
         return false;
+    }
+
+    /**
+     * Права на каждый блок: отменяемый BlockBreakEvent от имени игрока (приваты, логгеры видят каждый блок).
+     * Блоки, где событие отменено, остаются в мире.
+     */
+    private List<Block> breakable(Player p, List<Block> blocks) {
+        List<Block> out = new ArrayList<>(blocks.size());
+        checkingBreaks = true;
+        try {
+            for (Block b : blocks) {
+                BlockBreakEvent ev = new BlockBreakEvent(b, p);
+                ev.setDropItems(false);
+                ev.setExpToDrop(0);
+                Bukkit.getPluginManager().callEvent(ev);
+                if (!ev.isCancelled()) out.add(b);
+            }
+        } finally {
+            checkingBreaks = false;
+        }
+        return out;
     }
 
     /** Листва: от брёвен по 6-соседству и дальше по листве с ростом distance (уходим от ствола). */
@@ -498,6 +605,15 @@ public final class StructureManager implements PhysicsModule {
                 if (found.size() >= cf.liftMaxBlocks) break;
             }
         }
+        // двухблочные (двери, высокие растения): вторая половина едет вместе, а не остаётся сиротой
+        for (Block b : new ArrayList<>(found.values())) {
+            if (!(b.getBlockData() instanceof Bisected bi)) continue;
+            Block o = b.getRelative(0, bi.getHalf() == Bisected.Half.BOTTOM ? 1 : -1, 0);
+            long k = wkey(o.getX(), o.getY(), o.getZ());
+            if (found.containsKey(k) || o.getType() != b.getType()) continue;
+            if (o.getY() < w.getMinHeight() || o.getY() >= w.getMaxHeight() || !liftable(o)) continue;
+            if (o.getBlockData() instanceof Bisected ob && ob.getHalf() != bi.getHalf()) found.put(k, o);
+        }
         return create(w, found.values(), RigidStructure.Kind.LIFT, new Vector(0, 3, 0), null);
     }
 
@@ -520,9 +636,10 @@ public final class StructureManager implements PhysicsModule {
         for (Player p : Bukkit.getOnlinePlayers()) playersBy.computeIfAbsent(p.getWorld(), k -> new ArrayList<>()).add(p);
         for (RigidStructure s : list) {
             if (s.body < 0) continue;
+            // park-distance <= 0 — никогда не парковать (как у физблоков)
             double park = sc.parkDistance + s.radius;
-            boolean near = false;
-            List<Player> ps = playersBy.get(s.pw.world);
+            boolean near = sc.parkDistance <= 0;
+            List<Player> ps = near ? null : playersBy.get(s.pw.world);
             if (ps != null) {
                 for (Player p : ps) {
                     double dx = p.getX() - s.x, dz = p.getZ() - s.z;
@@ -545,10 +662,9 @@ public final class StructureManager implements PhysicsModule {
             boolean ready = s.pw.collision.require(s.x - ext, s.y - ext, s.z - ext, s.x + ext, s.y + ext, s.z + ext,
                     tick, sc.sectionBuilds);
             if (!ready) {
-                if (!s.waiting) {
-                    s.waiting = true;
-                    s.pw.bi.deactivateBody(s.body);
-                }
+                // каждый тик: wake()/захват/удар могли включить тело, пока коллизия вокруг не построена
+                s.waiting = true;
+                if (s.pw.bi.isActive(s.body)) s.pw.bi.deactivateBody(s.body);
             } else if (s.waiting) {
                 s.waiting = false;
                 s.pw.bi.activateBody(s.body);
@@ -569,6 +685,7 @@ public final class StructureManager implements PhysicsModule {
         StructureConfig c = cfg();
         for (RigidStructure s : new ArrayList<>(list)) {
             if (s.body < 0 || s.parked || s.waiting) continue;
+            if ((tick + s.id) % 40 == 0) ensureEntities(s);
             boolean active = s.pw.bi.isActive(s.body);
             if (!(s.asleep && !active)) {
                 readBack(s);
@@ -579,6 +696,7 @@ public final class StructureManager implements PhysicsModule {
             }
             if (!active || (s.speed() < 0.25f && s.spin() < 0.25f)) s.restTicks++;
             else s.restTicks = 0;
+            if (s.restTicks == 5) hitboxes(s, true); // улеглась — дотянуть хитбоксы, пропущенные порогом
             if (s.kind == RigidStructure.Kind.TREE && s.holder == null
                     && (s.restTicks >= c.treeRestTicks || tick - s.born > c.treeMaxLifeTicks)) {
                 shatter(s, c);
@@ -613,34 +731,56 @@ public final class StructureManager implements PhysicsModule {
         s.wx = tmpVel.getX(); s.wy = tmpVel.getY(); s.wz = tmpVel.getZ();
     }
 
-    /** Все дисплеи — в центре масс; смещение блока = rot * (угол блока − ЦМ), leftRotation = rot. */
+    /**
+     * Дисплеи стоят в якоре (≈ ЦМ) и телепортируются только когда ЦМ уходит в другой чанк или дальше
+     * {@link #REANCHOR}; движение и поворот идут через translation/leftRotation (одна метадата на блок за тик).
+     * Хитбоксы двигаются, только если сдвинулись заметно (или раз в 4 тика на мелкие сдвиги).
+     */
     private void render(RigidStructure s) {
         double mx = s.x - s.sentX, my = s.y - s.sentY, mz = s.z - s.sentZ;
         boolean moved = Double.isNaN(s.sentX) || mx * mx + my * my + mz * mz > 1e-6;
         boolean rotated = Math.abs(s.rot.dot(s.sentRot)) < 0.999995f;
         if (!moved && !rotated) return;
         World w = s.pw.world;
-        Location at = new Location(w, s.x, s.y, s.z);
+        double ax = s.x - s.ax, ay = s.y - s.ay, az = s.z - s.az;
+        boolean reanchor = Double.isNaN(s.ax) || ax * ax + ay * ay + az * az > REANCHOR * REANCHOR
+                || ((int) Math.floor(s.x) >> 4) != ((int) Math.floor(s.ax) >> 4)
+                || ((int) Math.floor(s.z) >> 4) != ((int) Math.floor(s.az) >> 4);
+        Location at = null;
+        if (reanchor) {
+            s.ax = s.x; s.ay = s.y; s.az = s.z;
+            at = new Location(w, s.x, s.y, s.z);
+        }
+        ensureEntities(s);
         Quaternionf q = new Quaternionf(s.rot);
-        Vector3f off = new Vector3f();
         for (RigidStructure.Part p : s.parts) {
             BlockDisplay d = p.display;
-            if (d != null && d.isValid()) {
-                if (moved) d.teleport(at);
-                if (rotated) {
-                    Vector3f tr = q.transform(new Vector3f(p.lx - s.comX, p.ly - s.comY, p.lz - s.comZ));
-                    d.setInterpolationDelay(0);
-                    d.setInterpolationDuration(1);
-                    d.setTransformation(new Transformation(tr, new Quaternionf(q), ONE, new Quaternionf()));
-                }
-            }
-            if (p.hitbox != null && p.hitbox.isValid()) {
-                s.offset(p, off);
-                p.hitbox.teleport(new Location(w, s.x + off.x, s.y + off.y - 0.5, s.z + off.z));
+            if (d == null) continue;
+            if (at != null) d.teleport(at);
+            d.setInterpolationDelay(0);
+            d.setInterpolationDuration(1);
+            d.setTransformation(new Transformation(translation(s, p, q), new Quaternionf(q), ONE, new Quaternionf()));
+        }
+        hitboxes(s, (tick + s.id) % 4 == 0);
+        s.sentX = s.x; s.sentY = s.y; s.sentZ = s.z;
+        s.sentRot.set(s.rot);
+    }
+
+    /** Двигает хитбоксы, ушедшие от своей точки больше чем на ~0.2 блока; exact — любые заметные сдвиги. */
+    private void hitboxes(RigidStructure s, boolean exact) {
+        World w = s.pw.world;
+        Vector3f off = new Vector3f();
+        for (RigidStructure.Part p : s.parts) {
+            if (p.hitbox == null) continue;
+            s.offset(p, off);
+            double hx = s.x + off.x, hy = s.y + off.y - 0.5, hz = s.z + off.z;
+            double dx = hx - p.hx, dy = hy - p.hy, dz = hz - p.hz;
+            double d2 = Double.isNaN(p.hx) ? 1 : dx * dx + dy * dy + dz * dz;
+            if (d2 > 0.04 || (exact && d2 > 1e-4)) {
+                p.hitbox.teleport(new Location(w, hx, hy, hz));
+                p.hx = hx; p.hy = hy; p.hz = hz;
             }
         }
-        if (moved) { s.sentX = s.x; s.sentY = s.y; s.sentZ = s.z; }
-        if (rotated) s.sentRot.set(s.rot);
     }
 
     private void impact(RigidStructure s, StructureConfig c) {
@@ -739,16 +879,20 @@ public final class StructureManager implements PhysicsModule {
         for (RigidStructure.Part p : s.parts) {
             s.offset(p, off);
             double x = s.x + off.x, y = s.y + off.y, z = s.z + off.z;
-            if (!w.isChunkLoaded((int) Math.floor(x) >> 4, (int) Math.floor(z) >> 4)) continue;
-            Location at = new Location(w, x, y, z);
             Material m = p.data.getMaterial();
+            if (!w.isChunkLoaded((int) Math.floor(x) >> 4, (int) Math.floor(z) >> 4)) {
+                // над незагруженным чанком: бревно не теряем — предметом в загруженной точке
+                if (!p.leaf && m.isItem()) dropItem(w, fallback(s), m);
+                continue;
+            }
+            Location at = new Location(w, x, y, z);
             if (p.leaf) {
                 w.spawnParticle(Particle.BLOCK, at, 4, 0.3, 0.3, 0.3, 0, p.data);
                 continue;
             }
             if (p.log && snd == null) snd = p.data.getSoundGroup().getBreakSound();
             if (p.log && c.treeShatterPhysblocks && bm.spawn(w, x, y, z, p.data, null, null) != null) continue;
-            if (m.isItem()) w.dropItemNaturally(at, new ItemStack(m));
+            if (m.isItem()) dropItem(w, at, m);
         }
         Location com = new Location(w, s.x, s.y, s.z);
         w.playSound(com, snd != null ? snd : Sound.BLOCK_WOOD_BREAK, SoundCategory.BLOCKS, 1.2f, 0.7f);
@@ -764,9 +908,27 @@ public final class StructureManager implements PhysicsModule {
             if (!m.isItem()) continue;
             s.offset(p, off);
             double x = s.x + off.x, z = s.z + off.z;
-            if (!w.isChunkLoaded((int) Math.floor(x) >> 4, (int) Math.floor(z) >> 4)) continue;
-            w.dropItemNaturally(new Location(w, x, s.y + off.y, z), new ItemStack(m));
+            Location at = w.isChunkLoaded((int) Math.floor(x) >> 4, (int) Math.floor(z) >> 4)
+                    ? new Location(w, x, s.y + off.y, z) : fallback(s);
+            dropItem(w, at, m);
         }
+    }
+
+    /**
+     * Загруженная точка для предметов, чья цель над незагруженным чанком: ЦМ структуры
+     * (его чанк при необходимости грузится синхронно — блоки не должны пропадать).
+     */
+    private static Location fallback(RigidStructure s) {
+        World w = s.pw.world;
+        int cx = (int) Math.floor(s.x) >> 4, cz = (int) Math.floor(s.z) >> 4;
+        if (!w.isChunkLoaded(cx, cz)) w.getChunkAt(cx, cz);
+        return new Location(w, s.x, s.y, s.z);
+    }
+
+    /** Дроп с высотой в пределах мира (ниже дна предмет упал бы в пустоту). */
+    private static void dropItem(World w, Location at, Material m) {
+        double y = Math.max(w.getMinHeight() + 1, Math.min(w.getMaxHeight() - 1, at.getY()));
+        w.dropItemNaturally(new Location(w, at.getX(), y, at.getZ()), new ItemStack(m));
     }
 
     // ================================================================== удаление / возврат в мир
@@ -779,7 +941,8 @@ public final class StructureManager implements PhysicsModule {
     public void remove(RigidStructure s) {
         if (s.holder != null) holds.remove(s.holder);
         s.holder = null;
-        if (s.body >= 0) {
+        // PhysicsWorld мог быть уже уничтожен (выгрузка мира): тогда тело ушло вместе с ним, нативку не трогаем
+        if (s.body >= 0 && rt.existing(s.pw.world) == s.pw) {
             try { s.pw.removeBody(s.body); } catch (Throwable ignored) { }
         }
         s.body = -1;
@@ -793,6 +956,14 @@ public final class StructureManager implements PhysicsModule {
      * иначе выпадают предметами. Брёвна/столбы меняют ось, при повороте вокруг Y — полноценный rotate().
      */
     public void solidify(RigidStructure s) {
+        solidify(s, true);
+    }
+
+    /**
+     * @param mayLoad можно ли синхронно грузить чанк под блоком (нельзя изнутри выгрузки чанка);
+     *                если нельзя — блок выпадает предметом в загруженной точке, но не теряется.
+     */
+    private void solidify(RigidStructure s, boolean mayLoad) {
         World w = s.pw.world;
         int[][] m = snap(s.rot);
         StructureRotation yrot = m[1][1] == 1 ? yRotation(m) : null;
@@ -803,7 +974,11 @@ public final class StructureManager implements PhysicsModule {
             int bx = (int) Math.floor(s.x + m[0][0] * rx + m[0][1] * ry + m[0][2] * rz);
             int by = (int) Math.floor(s.y + m[1][0] * rx + m[1][1] * ry + m[1][2] * rz);
             int bz = (int) Math.floor(s.z + m[2][0] * rx + m[2][1] * ry + m[2][2] * rz);
-            if (!w.isChunkLoaded(bx >> 4, bz >> 4)) continue;
+            boolean loaded = w.isChunkLoaded(bx >> 4, bz >> 4);
+            if (!loaded && mayLoad && by >= w.getMinHeight() && by < w.getMaxHeight()) {
+                w.getChunkAt(bx >> 4, bz >> 4);
+                loaded = true;
+            }
             BlockData data = p.data.clone();
             try {
                 if (yrot != null) {
@@ -814,7 +989,7 @@ public final class StructureManager implements PhysicsModule {
                 }
             } catch (Throwable ignored) { }
             boolean placed = false;
-            if (by >= w.getMinHeight() && by < w.getMaxHeight()) {
+            if (loaded && by >= w.getMinHeight() && by < w.getMaxHeight()) {
                 Block b = w.getBlockAt(bx, by, bz);
                 if (b.getType().isAir() || b.isReplaceable()) {
                     b.setBlockData(data, false);
@@ -824,7 +999,7 @@ public final class StructureManager implements PhysicsModule {
                 }
             }
             if (!placed && data.getMaterial().isItem()) {
-                w.dropItemNaturally(new Location(w, bx + 0.5, by + 0.5, bz + 0.5), new ItemStack(data.getMaterial()));
+                dropItem(w, loaded ? new Location(w, bx + 0.5, by + 0.5, bz + 0.5) : fallback(s), data.getMaterial());
             }
         }
         PhysicsWorld pw = rt.existing(w);
@@ -883,16 +1058,35 @@ public final class StructureManager implements PhysicsModule {
         for (RigidStructure s : new ArrayList<>(list)) remove(s);
     }
 
+    /**
+     * Выгружается чанк: вернуть в мир все структуры, которые его задевают (описанная окружность + запас,
+     * якорь дисплеев тоже рядом), пока соседние чанки ещё загружены. Только по ЦМ — части над уже
+     * выгруженными соседями терялись бы.
+     */
     public void solidifyChunk(World w, int cx, int cz) {
+        double x0 = cx << 4, z0 = cz << 4;
         for (RigidStructure s : new ArrayList<>(list)) {
-            if (s.pw.world.equals(w) && ((int) Math.floor(s.x) >> 4) == cx && ((int) Math.floor(s.z) >> 4) == cz) {
-                solidify(s);
+            if (!s.pw.world.equals(w)) continue;
+            double r = s.radius + 2.0;
+            double dx = Math.max(0, Math.max(x0 - s.x, s.x - (x0 + 16)));
+            double dz = Math.max(0, Math.max(z0 - s.z, s.z - (z0 + 16)));
+            boolean anchorHere = !Double.isNaN(s.ax)
+                    && ((int) Math.floor(s.ax) >> 4) == cx && ((int) Math.floor(s.az) >> 4) == cz;
+            if (dx * dx + dz * dz <= r * r || anchorHere) {
+                try { solidify(s, false); } catch (Throwable t) { remove(s); }
             }
         }
     }
 
+    /** Мир выгружается: структуры возвращаются в мир (до сохранения), а не удаляются вместе с блоками. */
     public void removeWorld(World w) {
-        for (RigidStructure s : new ArrayList<>(list)) if (s.pw.world.equals(w)) remove(s);
+        for (RigidStructure s : new ArrayList<>(list)) {
+            if (!s.pw.world.equals(w)) continue;
+            try { solidify(s, true); } catch (Throwable t) {
+                plugin.getLogger().warning("[structures] не удалось вернуть структуру при выгрузке мира: " + t);
+                remove(s);
+            }
+        }
     }
 
     @Override
@@ -1010,6 +1204,8 @@ public final class StructureManager implements PhysicsModule {
                 it.remove();
                 continue;
             }
+            s.lastHeld = tick;
+            if (s.waiting) continue; // ждём коллизию: тело стоит, s.x не обновляется — не толкаем
             double k = c.holdForce / Math.max(1.0, Math.sqrt(s.mass) * 0.5);
             double vx = dx * k, vy = dy * k, vz = dz * k;
             double sp = Math.sqrt(vx * vx + vy * vy + vz * vz);
@@ -1028,7 +1224,8 @@ public final class StructureManager implements PhysicsModule {
 
     void wake(RigidStructure s) {
         if (s.body >= 0) {
-            s.pw.bi.activateBody(s.body);
+            // пока коллизия грузится, тело включит сам preStep, когда она будет готова
+            if (!s.waiting) s.pw.bi.activateBody(s.body);
             s.asleep = false;
             s.parked = false;
             s.restTicks = 0;
