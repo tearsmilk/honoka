@@ -5,6 +5,7 @@ import com.github.stephengold.joltjni.BodyCreationSettings;
 import com.github.stephengold.joltjni.BodyInterface;
 import com.github.stephengold.joltjni.BoxShape;
 import com.github.stephengold.joltjni.JobSystemThreadPool;
+import com.github.stephengold.joltjni.Jolt;
 import com.github.stephengold.joltjni.PhysicsSystem;
 import com.github.stephengold.joltjni.RVec3;
 import com.github.stephengold.joltjni.TempAllocatorMalloc;
@@ -42,7 +43,8 @@ final class SelfTest {
             fs.close();
             cs.close();
             boolean ok = y > 0.3 && y < 0.7;
-            return new Outcome(ok, String.format("куб y=%.3f (ожидалось ~0.5), 80 шагов за %d мкс", y, us));
+            return new Outcome(ok, String.format("куб y=%.3f (ожидалось ~0.5), 80 шагов за %d мкс, %s точность",
+                    y, us, Jolt.isDoublePrecision() ? "двойная" : "одинарная"));
         } catch (Throwable t) {
             return new Outcome(false, t.toString());
         } finally {

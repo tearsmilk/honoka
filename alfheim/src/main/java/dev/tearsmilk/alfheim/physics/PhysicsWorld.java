@@ -9,6 +9,7 @@ import com.github.stephengold.joltjni.PhysicsSystem;
 import com.github.stephengold.joltjni.TwoBodyConstraint;
 import com.github.stephengold.joltjni.TwoBodyConstraintRef;
 import com.github.stephengold.joltjni.TwoBodyConstraintSettings;
+import com.github.stephengold.joltjni.Vec3;
 import com.github.stephengold.joltjni.readonly.ConstCollisionGroup;
 import com.github.stephengold.joltjni.readonly.ConstShape;
 import com.github.stephengold.joltjni.enumerate.EActivation;
@@ -17,11 +18,15 @@ import com.github.stephengold.joltjni.enumerate.EMotionQuality;
 import com.github.stephengold.joltjni.enumerate.EMotionType;
 import com.github.stephengold.joltjni.enumerate.EOverrideMassProperties;
 import dev.tearsmilk.alfheim.Settings;
+import java.util.HashMap;
+import java.util.Map;
 import org.bukkit.World;
 
 /** Физический мир Jolt, привязанный к миру Bukkit. Шаг = 1 серверный тик. */
 public final class PhysicsWorld {
     public static final float DT = 0.05f;
+    private static final int OPTIMIZE_MIN_ADDS = 32;
+    private static final long OPTIMIZE_INTERVAL_NANOS = 10_000_000_000L;
 
     final PhysicsRuntime rt;
     public final World world;
@@ -31,6 +36,11 @@ public final class PhysicsWorld {
     public final PlayerColliders players;
     private final int maxBodies;
     private int staticAdds;
+    private long lastOptimizeNanos = System.nanoTime();
+    /** Замороженные тела: id → {vx,vy,vz,wx,wy,wz}. */
+    private final Map<Integer, float[]> frozen = new HashMap<>();
+    private final Vec3 tmpV = new Vec3();
+    private final Vec3 tmpW = new Vec3();
     private long lastStepNanos;
     private int lastError;
 
@@ -55,9 +65,13 @@ public final class PhysicsWorld {
     public void beginTick() { collision.beginTick(); }
 
     public void step(Settings cfg) {
-        if (staticAdds >= 8) {
+        // Jolt обновляет broadphase инкрементально; полная перестройка дорогая и не для каждого кадра.
+        // Делаем её редко: не чаще раза в 10 с и только после крупной пачки статических мешей.
+        long now = System.nanoTime();
+        if (staticAdds >= OPTIMIZE_MIN_ADDS && now - lastOptimizeNanos >= OPTIMIZE_INTERVAL_NANOS) {
             sys.optimizeBroadPhase();
             staticAdds = 0;
+            lastOptimizeNanos = now;
         }
         long t0 = System.nanoTime();
         int err = sys.update(DT, Math.max(1, cfg.substeps), rt.temp(), rt.jobs());
@@ -119,6 +133,8 @@ public final class PhysicsWorld {
                     .setAngularDamping(Float.isNaN(b.angularDamping) ? cfg.angularDamping : b.angularDamping)
                     .setGravityFactor(b.gravityFactor)
                     .setMotionQuality(EMotionQuality.LinearCast)
+                    // секции мира — отдельные меши: без этого тела цепляются за стыки секций
+                    .setEnhancedInternalEdgeRemoval(true)
                     .setAllowSleeping(true)
                     .setLinearVelocity(b.vx, b.vy, b.vz)
                     .setAngularVelocity(b.wx, b.wy, b.wz)
@@ -141,9 +157,32 @@ public final class PhysicsWorld {
 
     public void removeBody(int id) {
         if (id < 0) return;
+        frozen.remove(id);
         bi.removeBody(id);
         bi.destroyBody(id);
     }
+
+    /**
+     * Заморозить тело: запомнить линейную/угловую скорость и усыпить его.
+     * Повторный вызов для уже замороженного тела ничего не делает. Снимается {@link #thaw}.
+     */
+    public void freeze(int id) {
+        if (id < 0 || frozen.containsKey(id)) return;
+        bi.getLinearAndAngularVelocity(id, tmpV, tmpW);
+        frozen.put(id, new float[]{tmpV.getX(), tmpV.getY(), tmpV.getZ(), tmpW.getX(), tmpW.getY(), tmpW.getZ()});
+        bi.setLinearAndAngularVelocity(id, 0f, 0f, 0f, 0f, 0f, 0f);
+        bi.deactivateBody(id);
+    }
+
+    /** Разморозить тело, вернув скорости, сохранённые в {@link #freeze}. Для незамороженного — ничего. */
+    public void thaw(int id) {
+        float[] v = frozen.remove(id);
+        if (v == null) return;
+        bi.activateBody(id);
+        bi.setLinearAndAngularVelocity(id, v[0], v[1], v[2], v[3], v[4], v[5]);
+    }
+
+    public boolean isFrozen(int id) { return frozen.containsKey(id); }
 
     /** Создать связь между телами и добавить её в мир. Держи ссылку до {@link #removeConstraint}. */
     public TwoBodyConstraintRef addConstraint(TwoBodyConstraintSettings settings, Body a, Body b) {
@@ -175,6 +214,7 @@ public final class PhysicsWorld {
 
     void destroy() {
         players.destroyAll();
+        frozen.clear();
         collision.destroyAll();
         sys.forgetMe();
         sys.close();

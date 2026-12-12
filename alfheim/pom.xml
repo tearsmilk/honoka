@@ -34,7 +34,7 @@
             <version>${paper.api.version}</version>
             <scope>provided</scope>
         </dependency>
-        <!-- Jolt Physics (JNI): классы + нативка linux x86-64 -->
+        <!-- Jolt Physics (JNI): классы + нативка linux x86-64, двойная точность (RVec3 в double: координаты 10^5+ без дрожания) -->
         <dependency>
             <groupId>com.github.stephengold</groupId>
             <artifactId>jolt-jni-Linux64</artifactId>
@@ -44,7 +44,7 @@
             <groupId>com.github.stephengold</groupId>
             <artifactId>jolt-jni-Linux64</artifactId>
             <version>${jolt.version}</version>
-            <classifier>ReleaseSp</classifier>
+            <classifier>ReleaseDp</classifier>
         </dependency>
     </dependencies>
 

@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -23,6 +24,8 @@ public final class PhysicsRuntime {
     private final JavaPlugin plugin;
     private Settings cfg;
     private final Map<UUID, PhysicsWorld> worlds = new LinkedHashMap<>();
+    /** Миры, физику которых снесли: UUID → тик сноса (в этом тике не пересоздаём). */
+    private final Map<UUID, Integer> removedAt = new HashMap<>();
     private final Map<BlockData, float[]> shapeCache = new HashMap<>();
     private boolean ready;
     private String error = "";
@@ -84,8 +87,26 @@ public final class PhysicsRuntime {
 
     public Settings cfg() { return cfg; }
 
+    /**
+     * Физ-мир для мира Bukkit; создаётся при первом обращении.
+     * Возвращает null (и ничего не создаёт), если мир уже выгружен или выгружается прямо сейчас
+     * (removeWorld в этом же тике) — вызывающий должен пропустить действие.
+     * Если выгрузку отменили, со следующего тика мир создаётся заново.
+     */
     public PhysicsWorld world(World w) {
-        return worlds.computeIfAbsent(w.getUID(), id -> new PhysicsWorld(this, w, cfg));
+        if (w == null) return null;
+        UUID id = w.getUID();
+        PhysicsWorld pw = worlds.get(id);
+        if (pw != null) return pw;
+        if (!ready || Bukkit.getWorld(id) != w) return null;
+        Integer removedTick = removedAt.get(id);
+        if (removedTick != null) {
+            if (removedTick == Bukkit.getCurrentTick()) return null;
+            removedAt.remove(id);
+        }
+        pw = new PhysicsWorld(this, w, cfg);
+        worlds.put(id, pw);
+        return pw;
     }
 
     public PhysicsWorld existing(World w) { return w == null ? null : worlds.get(w.getUID()); }
@@ -93,6 +114,7 @@ public final class PhysicsRuntime {
     public Collection<PhysicsWorld> worlds() { return worlds.values(); }
 
     public void removeWorld(World w) {
+        removedAt.put(w.getUID(), Bukkit.getCurrentTick());
         PhysicsWorld pw = worlds.remove(w.getUID());
         if (pw != null) pw.destroy();
     }
@@ -106,6 +128,7 @@ public final class PhysicsRuntime {
             }
         }
         worlds.clear();
+        removedAt.clear();
         ready = false;
         if (jobs != null) { jobs.close(); jobs = null; }
         if (temp != null) { temp.close(); temp = null; }

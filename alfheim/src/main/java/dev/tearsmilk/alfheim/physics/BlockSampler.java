@@ -11,14 +11,23 @@ import org.bukkit.World;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.util.BoundingBox;
 
-/** Читает коллизионные боксы блоков через снапшоты чанков (кэш на тик). */
+/**
+ * Читает коллизионные боксы блоков через снапшоты чанков.
+ * Снапшот берётся лениво (только когда секцию реально строят/проверяют) и живёт до SNAPSHOT_TTL тиков:
+ * изменения, о которых сообщают события, сбрасывают его сразу через {@link #invalidate},
+ * а «тихие» изменения (поршни, вода, другие плагины) ловит verify, как только снапшот устареет.
+ */
 public final class BlockSampler {
     private final World world;
     private final int minY;
     private final int maxY;
     private final Map<BlockData, float[]> shapes;
-    private final Map<Long, ChunkSnapshot> snaps = new HashMap<>();
+    private static final int SNAPSHOT_TTL = 40;
+    private final Map<Long, Snap> snaps = new HashMap<>();
     private final Map<Long, Boolean> missing = new HashMap<>();
+    private int tick;
+
+    private record Snap(ChunkSnapshot snap, int taken) {}
 
     BlockSampler(World world, Map<BlockData, float[]> shapeCache) {
         this.world = world;
@@ -28,7 +37,8 @@ public final class BlockSampler {
     }
 
     void beginTick() {
-        snaps.clear();
+        tick++;
+        snaps.values().removeIf(sn -> tick - sn.taken() > SNAPSHOT_TTL);
         missing.clear();
     }
 
@@ -67,14 +77,15 @@ public final class BlockSampler {
 
     private ChunkSnapshot snapshot(int cx, int cz) {
         long k = (long) cx << 32 ^ (cz & 0xffffffffL);
-        ChunkSnapshot s = snaps.get(k);
-        if (s != null || missing.containsKey(k)) return s;
+        Snap sn = snaps.get(k);
+        if (sn != null) return sn.snap();
+        if (missing.containsKey(k)) return null;
         if (!world.isChunkLoaded(cx, cz)) {
             missing.put(k, Boolean.TRUE);
             return null;
         }
-        s = world.getChunkAt(cx, cz).getChunkSnapshot(false, false, false);
-        snaps.put(k, s);
+        ChunkSnapshot s = world.getChunkAt(cx, cz).getChunkSnapshot(false, false, false);
+        snaps.put(k, new Snap(s, tick));
         return s;
     }
 

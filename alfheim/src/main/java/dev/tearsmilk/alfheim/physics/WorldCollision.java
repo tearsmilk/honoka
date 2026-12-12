@@ -24,6 +24,9 @@ public final class WorldCollision {
     private final List<int[]> rebuilt = new ArrayList<>();
     private List<Long> verifyQueue = new ArrayList<>();
     private int verifyPos;
+    /** Секции, сборка которых не удалась: ключ → тик, раньше которого не пробовать снова. */
+    private final Map<Long, Long> retryAt = new HashMap<>();
+    private static final long RETRY_TICKS = 20L;
     private int buildsThisTick;
     private long totalBuilds;
     private String lastError = "";
@@ -47,7 +50,12 @@ public final class WorldCollision {
         rebuilt.clear();
     }
 
-    /** Гарантировать меши вокруг AABB. false — что-то ещё не построено (тело стоит ждать). */
+    /**
+     * Гарантировать меши вокруг AABB. false — у какой-то секции ещё нет ни одного меша (тело стоит ждать).
+     * «Грязная» секция со старым мешем считается готовой: старый меш работает, пока новый не построен
+     * (перестройка идёт в рамках бюджета maxBuilds, новый меш подменяет старый только при успехе).
+     * Никогда не бросает исключений.
+     */
     public boolean require(double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
                            long tick, int maxBuilds) {
         int sx0 = fd16(minX), sx1 = fd16(maxX), sz0 = fd16(minZ), sz1 = fd16(maxZ);
@@ -60,11 +68,10 @@ public final class WorldCollision {
                 for (int sy = sy0; sy <= sy1; sy++) {
                     long k = key(sx, sy, sz);
                     Section s = sections.get(k);
-                    if (s != null && !s.dirty) {
+                    if (s != null) {
                         s.lastUsed = tick;
-                    } else if (!loaded) {
-                        ready = false;
-                    } else if (buildsThisTick >= maxBuilds || !build(k, sx, sy, sz, s, tick)) {
+                        if (s.dirty && loaded && buildsThisTick < maxBuilds) build(k, sx, sy, sz, s, tick);
+                    } else if (!loaded || buildsThisTick >= maxBuilds || !build(k, sx, sy, sz, null, tick)) {
                         ready = false;
                     }
                 }
@@ -73,51 +80,78 @@ public final class WorldCollision {
         return ready;
     }
 
+    /** Построить меш секции и подменить им старый. true — секция теперь построена (old мог быть заменён). */
     private boolean build(long k, int cx, int cy, int cz, Section old, long tick) {
-        SectionMesher.Result r = SectionMesher.mesh(sampler, cx << 4, cy << 4, cz << 4);
-        boolean hadBody = old != null && old.body >= 0;
-        if (r.triangles() != null && !pw.hasRoom() && !hadBody) {
-            lastError = "достигнут лимит тел Jolt (max-bodies)";
+        Long until = retryAt.get(k);
+        if (until != null) {
+            if (tick < until) return false;
+            retryAt.remove(k);
+        }
+        buildsThisTick++;
+        ShapeRefC shape = null;
+        int body = -1;
+        try {
+            SectionMesher.Result r = SectionMesher.mesh(sampler, cx << 4, cy << 4, cz << 4);
+            if (r.triangles() != null) {
+                if (!pw.hasRoom()) {
+                    // При лимите тел старый меш (если есть) остаётся; новых секций не строим.
+                    lastError = "достигнут лимит тел Jolt (max-bodies)";
+                    retryAt.put(k, tick + RETRY_TICKS);
+                    return false;
+                }
+                MeshShapeSettings mss = new MeshShapeSettings(toDirect(r.triangles()));
+                try {
+                    ShapeResult res = mss.create();
+                    if (res.hasError()) {
+                        lastError = res.getError();
+                        retryAt.put(k, tick + RETRY_TICKS);
+                        return false;
+                    }
+                    shape = res.get();
+                } finally {
+                    mss.close();
+                }
+                BodyCreationSettings bcs = new BodyCreationSettings()
+                        .setShape(shape)
+                        .setMotionType(EMotionType.Static)
+                        .setObjectLayer(Layers.STATIC)
+                        .setFriction(0.6f)
+                        .setPosition(cx << 4, cy << 4, cz << 4);
+                try {
+                    Body b = pw.bi.createBody(bcs);
+                    body = b.getId();
+                    pw.bi.addBody(body, EActivation.DontActivate);
+                } finally {
+                    bcs.close();
+                }
+            }
+            // Успех: подмена старого меша новым.
+            Section s = old != null ? old : new Section();
+            removeBody(s);
+            s.body = body;
+            s.shape = shape;
+            s.hash = r.hash();
+            s.dirty = false;
+            s.lastUsed = tick;
+            sections.put(k, s);
+            if (body >= 0) pw.noteStaticAdded();
+            totalBuilds++;
+            rebuilt.add(new int[]{cx, cy, cz});
+            return true;
+        } catch (Throwable t) {
+            lastError = "сборка секции " + cx + "," + cy + "," + cz + ": " + t;
+            if (body >= 0) {
+                try {
+                    if (pw.bi.isAdded(body)) pw.bi.removeBody(body);
+                    pw.bi.destroyBody(body);
+                } catch (Throwable ignored) {
+                    // тело уже недействительно
+                }
+            }
+            if (shape != null) shape.close();
+            retryAt.put(k, tick + RETRY_TICKS);
             return false;
         }
-        Section s = old != null ? old : new Section();
-        removeBody(s);
-        s.hash = r.hash();
-        s.dirty = false;
-        s.lastUsed = tick;
-        if (r.triangles() != null) {
-            MeshShapeSettings mss = new MeshShapeSettings(toDirect(r.triangles()));
-            try {
-                ShapeResult res = mss.create();
-                if (res.hasError()) {
-                    lastError = res.getError();
-                } else {
-                    ShapeRefC shape = res.get();
-                    BodyCreationSettings bcs = new BodyCreationSettings()
-                            .setShape(shape)
-                            .setMotionType(EMotionType.Static)
-                            .setObjectLayer(Layers.STATIC)
-                            .setFriction(0.6f)
-                            .setPosition(cx << 4, cy << 4, cz << 4);
-                    try {
-                        Body b = pw.bi.createBody(bcs);
-                        s.body = b.getId();
-                        s.shape = shape;
-                        pw.bi.addBody(s.body, EActivation.DontActivate);
-                        pw.noteStaticAdded();
-                    } finally {
-                        bcs.close();
-                    }
-                }
-            } finally {
-                mss.close();
-            }
-        }
-        sections.put(k, s);
-        buildsThisTick++;
-        totalBuilds++;
-        rebuilt.add(new int[]{cx, cy, cz});
-        return true;
     }
 
     static FloatBuffer toDirect(float[] a) {
@@ -165,6 +199,7 @@ public final class WorldCollision {
     }
 
     public void dropChunk(int cx, int cz) {
+        sampler.invalidate(cx, cz);
         Iterator<Map.Entry<Long, Section>> it = sections.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<Long, Section> e = it.next();
@@ -175,13 +210,21 @@ public final class WorldCollision {
         }
     }
 
+    /**
+     * Чанк загрузился: меши самого чанка и четырёх соседей по граням (у них меняется отсечение граней на стыке)
+     * помечаются грязными. Диагональные соседи гранями не касаются — их не трогаем.
+     * Старые меши продолжают работать до перестройки.
+     */
     public void chunkLoaded(int cx, int cz) {
+        sampler.invalidate(cx, cz);
         for (Map.Entry<Long, Section> e : sections.entrySet()) {
-            if (Math.abs(keyX(e.getKey()) - cx) <= 1 && Math.abs(keyZ(e.getKey()) - cz) <= 1) e.getValue().dirty = true;
+            int dx = Math.abs(keyX(e.getKey()) - cx), dz = Math.abs(keyZ(e.getKey()) - cz);
+            if (dx + dz <= 1) e.getValue().dirty = true;
         }
     }
 
     public void evict(long tick, long idle) {
+        retryAt.values().removeIf(t -> t <= tick);
         Iterator<Map.Entry<Long, Section>> it = sections.entrySet().iterator();
         while (it.hasNext()) {
             Section s = it.next().getValue();
@@ -218,6 +261,7 @@ public final class WorldCollision {
     void destroyAll() {
         for (Section s : sections.values()) removeBody(s);
         sections.clear();
+        retryAt.clear();
         verifyQueue = new ArrayList<>();
         verifyPos = 0;
     }
