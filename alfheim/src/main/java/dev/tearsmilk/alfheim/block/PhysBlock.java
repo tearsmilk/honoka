@@ -48,4 +48,12 @@ public final class PhysBlock {
     public float speed() { return (float) Math.sqrt(vx * vx + vy * vy + vz * vz); }
     public boolean held() { return holder != null; }
     public long lastHitTick() { return lastHit; }
+    /** Id тела Jolt (-1, если тело удалено). */
+    public int bodyId() { return body; }
+    public boolean alive() { return body >= 0; }
+    public PhysicsWorld physicsWorld() { return pw; }
+    public org.bukkit.World world() { return pw.world; }
+    public float mass() { return mat.mass(); }
+    /** Тело заморожено (далеко от игроков или ждёт коллизию мира). */
+    public boolean frozen() { return parked || waiting; }
 }

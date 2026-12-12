@@ -4,6 +4,8 @@ import dev.tearsmilk.alfheim.block.BlockManager;
 import dev.tearsmilk.alfheim.physics.PhysicsRuntime;
 import dev.tearsmilk.alfheim.structure.StructureListener;
 import dev.tearsmilk.alfheim.structure.StructureManager;
+import dev.tearsmilk.alfheim.rope.RopeListener;
+import dev.tearsmilk.alfheim.rope.RopeManager;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
@@ -14,6 +16,7 @@ public final class Alfheim extends JavaPlugin {
     private PhysicsRuntime runtime;
     private BlockManager blocks;
     private StructureManager structures;
+    private RopeManager ropes;
     private BukkitTask task;
 
     @Override
@@ -35,6 +38,9 @@ public final class Alfheim extends JavaPlugin {
         structures = new StructureManager(this, runtime, blocks);
         blocks.addModule(structures);
         Bukkit.getPluginManager().registerEvents(new StructureListener(structures, blocks), this);
+        ropes = new RopeManager(this, runtime, blocks);
+        blocks.addModule(ropes);
+        Bukkit.getPluginManager().registerEvents(new RopeListener(ropes), this);
         AlfheimCommand cmd = new AlfheimCommand(this);
         var pc = getCommand("alfheim");
         if (pc != null) { pc.setExecutor(cmd); pc.setTabCompleter(cmd); }
@@ -66,5 +72,6 @@ public final class Alfheim extends JavaPlugin {
     public PhysicsRuntime runtime() { return runtime; }
     public BlockManager blocks() { return blocks; }
     public StructureManager structures() { return structures; }
+    public RopeManager ropes() { return ropes; }
     public Settings settings() { return settings; }
 }

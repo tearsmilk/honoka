@@ -52,13 +52,12 @@ public final class BlockManager {
     private final Map<UUID, Hold> holds = new HashMap<>();
     private int nextId;
     private long tick;
-    private final List<PhysicsModule> modules = new ArrayList<>();
-    public void addModule(PhysicsModule m){modules.add(m);}
 
     private final RVec3 tmpPos = new RVec3();
     private final Quat tmpRot = new Quat();
     private final Vec3 tmpVel = new Vec3();
     private double[] pushPoints = new double[96];
+    private final List<PhysicsModule> modules = new ArrayList<>();
 
     static final class Hold {
         PhysBlock pb;
@@ -78,6 +77,8 @@ public final class BlockManager {
     }
 
     private Settings cfg() { return rt.cfg(); }
+
+    public void addModule(PhysicsModule m) { modules.add(m); }
 
     public int count() { return blocks.size(); }
     public long currentTick() { return tick; }
