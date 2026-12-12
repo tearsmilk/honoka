@@ -140,7 +140,7 @@ public final class RagdollListener implements Listener {
         dolls.removeChunk(e.getWorld(), e.getChunk().getX(), e.getChunk().getZ());
     }
 
-    /** До PhysListener (NORMAL), который уничтожает физ-мир. */
-    @EventHandler(priority = EventPriority.LOW)
+    /** MONITOR: только если выгрузку не отменили; PhysListener зарегистрирован последним и уничтожает физ-мир после. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onWorldUnload(WorldUnloadEvent e) { dolls.removeWorld(e.getWorld()); }
 }

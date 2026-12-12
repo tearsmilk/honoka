@@ -106,6 +106,9 @@ ropes:
   chain-segment: 0.6
   chain-thickness: 1.0
   chain-block: iron_chain
+  # максимум сегментов-картинок на верёвку и BlockDisplay на все верёвки
+  render-segments: 24
+  max-displays: 1536
 ragdolls:
   # кукла при смерти (игроки и мобы-гуманоиды: зомби, скелеты, иллагеры, пиглины…)
   on-death: true

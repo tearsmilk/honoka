@@ -148,7 +148,7 @@ public final class StructureManager implements PhysicsModule {
         }
         if (parts.size() < 2) return null;
         PhysicsWorld pw = rt.world(w);
-        if (!pw.hasRoom()) return null;
+        if (pw == null || !pw.hasRoom()) return null;
         RigidStructure s = new RigidStructure(nextId++, pw, kind, parts);
         if (!buildBody(s, minX, minY, minZ, vel, spin)) return null;
         Set<Long> taken = new HashSet<>(blocks.size() * 2);

@@ -161,6 +161,7 @@ public final class RagdollManager implements PhysicsModule {
         if (Bukkit.getWorld(w.getUID()) != w) return null;
         while (dolls.size() >= cfg.max) despawn(dolls.get(0), true);
         PhysicsWorld pw = rt.world(w);
+        if (pw == null) return null;
         Quaternionf q = Ragdoll.facing(yaw);
         Vector3f v = vel == null ? new Vector3f() : new Vector3f((float) vel.getX(), (float) vel.getY(), (float) vel.getZ());
         float lim = Math.max(5f, phys().maxSpeed * 0.8f);

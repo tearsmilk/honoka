@@ -142,6 +142,7 @@ public final class BlockManager {
         if (!w.getWorldBorder().isInside(new Location(w, x, y, z))) return null;
         if (!finite(vel) || !finite(spin)) return null;
         PhysicsWorld pw = rt.world(w);
+        if (pw == null) return null;
         PhysBlock pb = new PhysBlock(nextId++, pw, data);
         PhysicsWorld.BodySpec s = new PhysicsWorld.BodySpec();
         s.shape = rt.unitBox();
@@ -218,7 +219,7 @@ public final class BlockManager {
         if (pb == null) return null;
         pb.fromWorld = true;
         b.setType(Material.AIR, false);
-        rt.world(b.getWorld()).collision.markDirtyBlock(b.getX(), b.getY(), b.getZ());
+        { PhysicsWorld dw = rt.existing(b.getWorld()); if (dw != null) dw.collision.markDirtyBlock(b.getX(), b.getY(), b.getZ()); }
         return pb;
     }
 
@@ -265,7 +266,7 @@ public final class BlockManager {
             }
             if (target != null) {
                 target.setBlockData(pb.data, false);
-                rt.world(w).collision.markDirtyBlock(target.getX(), target.getY(), target.getZ());
+                { PhysicsWorld dw = rt.existing(w); if (dw != null) dw.collision.markDirtyBlock(target.getX(), target.getY(), target.getZ()); }
             } else {
                 Material m = pb.data.getMaterial();
                 plugin.getLogger().warning("физблок " + m + " в " + w.getName() + " " + bx + "," + by + "," + bz
@@ -303,7 +304,7 @@ public final class BlockManager {
                 replaced.update(true, false);
                 return false;
             }
-            rt.world(w).collision.markDirtyBlock(bx, yy, bz);
+            { PhysicsWorld dw = rt.existing(w); if (dw != null) dw.collision.markDirtyBlock(bx, yy, bz); }
             w.playSound(b.getLocation().add(0.5, 0.5, 0.5), pb.data.getSoundGroup().getPlaceSound(), SoundCategory.BLOCKS, 1f, 0.9f);
             remove(pb);
             return true;

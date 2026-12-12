@@ -202,6 +202,7 @@ public final class PhysListener implements Listener {
         double radius = Math.max(1.5, power * s.explosionPushMul);
         blocks.blast(c.getWorld(), c.getX(), c.getY(), c.getZ(), radius, 18 * s.explosionPower * k);
         PhysicsWorld pw = rt.world(c.getWorld());
+        if (pw == null) return;
         for (Block b : list) pw.collision.markDirtyBlock(b.getX(), b.getY(), b.getZ());
         // заряд ветра (TRIGGER_BLOCK) и KEEP блоки не ломают — ничего не оживляем
         if (result != ExplosionResult.DESTROY && result != ExplosionResult.DESTROY_WITH_DECAY) return;
