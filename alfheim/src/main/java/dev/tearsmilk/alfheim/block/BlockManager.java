@@ -5,6 +5,7 @@ import com.github.stephengold.joltjni.RVec3;
 import com.github.stephengold.joltjni.Vec3;
 import com.github.stephengold.joltjni.enumerate.EActivation;
 import dev.tearsmilk.alfheim.Settings;
+import dev.tearsmilk.alfheim.physics.PhysicsModule;
 import dev.tearsmilk.alfheim.physics.PhysicsRuntime;
 import dev.tearsmilk.alfheim.physics.PhysicsWorld;
 import java.util.ArrayList;
@@ -56,6 +57,7 @@ public final class BlockManager {
     private final Quat tmpRot = new Quat();
     private final Vec3 tmpVel = new Vec3();
     private double[] pushPoints = new double[96];
+    private final List<PhysicsModule> modules = new ArrayList<>();
 
     static final class Hold {
         PhysBlock pb;
@@ -75,6 +77,8 @@ public final class BlockManager {
     }
 
     private Settings cfg() { return rt.cfg(); }
+
+    public void addModule(PhysicsModule m) { modules.add(m); }
 
     public int count() { return blocks.size(); }
     public long currentTick() { return tick; }
@@ -358,6 +362,7 @@ public final class BlockManager {
             pw.players.update(ps, pushPoints, n, tick, c.playerPush);
         }
 
+        for (PhysicsModule m : modules) m.preStep(tick);
         for (PhysicsWorld pw : rt.worlds()) pw.step(c);
 
         // чтение результатов и рендер
@@ -369,6 +374,7 @@ public final class BlockManager {
             render(pb);
             impact(pb, c);
         }
+        for (PhysicsModule m : modules) m.postStep(tick);
 
         // перестроенные секции будят соседние тела (сломали блок под ними)
         for (PhysicsWorld pw : rt.worlds()) {

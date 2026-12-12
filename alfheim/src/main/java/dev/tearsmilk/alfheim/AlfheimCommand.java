@@ -21,7 +21,7 @@ import org.bukkit.util.Vector;
 
 public final class AlfheimCommand implements TabExecutor {
     private static final List<String> SUBS = List.of("spawn", "spawnat", "convert", "wand", "explode",
-            "gravity", "solidify", "clear", "stats", "reload");
+            "gravity", "solidify", "clear", "stats", "reload", "rope", "chain", "ropes");
     private final Alfheim plugin;
 
     AlfheimCommand(Alfheim plugin) { this.plugin = plugin; }
@@ -117,6 +117,7 @@ public final class AlfheimCommand implements TabExecutor {
                 msg(s, "самотест: " + rt.selfTest());
             }
             case "reload" -> { plugin.reloadSettings(); msg(s, "конфиг перечитан"); }
+            case "rope", "chain", "ropes" -> plugin.ropes().command(s, sub, a);
             default -> msg(s, "<red>неизвестно: " + sub);
         }
         return true;
@@ -141,6 +142,7 @@ public final class AlfheimCommand implements TabExecutor {
     @Override
     public List<String> onTabComplete(CommandSender s, Command cmd, String label, String[] a) {
         if (a.length == 1) return SUBS.stream().filter(x -> x.startsWith(a[0].toLowerCase(Locale.ROOT))).toList();
+        if (a.length == 2 && a[0].equalsIgnoreCase("ropes")) return plugin.ropes().tab(a);
         if (a.length == 2 && a[0].equalsIgnoreCase("spawn")) {
             String pre = a[1].toLowerCase(Locale.ROOT);
             List<String> out = new ArrayList<>();
