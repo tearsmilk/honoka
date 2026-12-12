@@ -19,8 +19,8 @@ import org.bukkit.event.world.WorldUnloadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 
 /**
- * События структур. Приоритет NORMAL — раньше PhysListener (HIGH, ignoreCancelled),
- * поэтому отменённые здесь клики физблоки уже не трогают.
+ * События структур. Приоритет NORMAL — раньше PhysListener (HIGH). Клики разведены через
+ * {@link BlockManager#isBusy}: пока игрок держит объект другого модуля, структуры его клики не трогают.
  */
 public final class StructureListener implements Listener {
     private final StructureManager sm;
@@ -40,9 +40,10 @@ public final class StructureListener implements Listener {
     public void onInteractEntity(PlayerInteractEntityEvent e) {
         RigidStructure s = sm.byEntity(e.getRightClicked());
         if (s == null) return;
+        Player p = e.getPlayer();
+        if (busyElsewhere(p)) return; // клик обработает модуль, чей объект в руках
         e.setCancelled(true);
         if (e.getHand() != EquipmentSlot.HAND) return;
-        Player p = e.getPlayer();
         if (!p.hasPermission("alfheim.grab")) return;
         if (sm.held(p) == s) {
             if (!sm.justGrabbed(p)) sm.release(p);
@@ -62,13 +63,18 @@ public final class StructureListener implements Listener {
             return;
         }
         RigidStructure s = sm.byEntity(e.getAttacked());
-        if (s == null || bm.isHolding(p)) return;
+        if (s == null || bm.isBusy(p)) return;
         e.setCancelled(true);
         if (!p.hasPermission("alfheim.grab")) return;
         if (sm.currentTick() - sm.lastHitTick(s) < 3) return;
         double mul = p.isSprinting() ? 1.6 : 1.0;
         if (Wand.is(p.getInventory().getItemInMainHand())) mul *= 2.5;
         sm.punch(p, s, e.getAttacked(), mul);
+    }
+
+    /** Держит ли игрок что-то в другом модуле (физблок, рэгдолл, верёвку…), а не структуру. */
+    private boolean busyElsewhere(Player p) {
+        return !sm.isHolding(p) && bm.isBusy(p);
     }
 
     @EventHandler(priority = EventPriority.NORMAL)
@@ -104,7 +110,11 @@ public final class StructureListener implements Listener {
         sm.solidifyChunk(e.getWorld(), e.getChunk().getX(), e.getChunk().getZ());
     }
 
-    @EventHandler(priority = EventPriority.LOW)
+    /**
+     * MONITOR + ignoreCancelled: если выгрузку отменили, структуры остаются летать. Структуры возвращаются
+     * в мир (solidify), а не удаляются; StructureManager.remove() не трогает тело, если PhysicsWorld уже снесён.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onWorldUnload(WorldUnloadEvent e) {
         sm.removeWorld(e.getWorld());
     }

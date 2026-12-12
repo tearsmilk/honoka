@@ -30,6 +30,10 @@ public final class RigidStructure {
         final boolean leaf;
         BlockDisplay display;
         Interaction hitbox;
+        /** Части выбран хитбокс (при пропаже Interaction он пересоздаётся). */
+        boolean wantsHitbox;
+        /** Последняя отправленная позиция хитбокса. */
+        double hx = Double.NaN, hy, hz;
         boolean detached;
 
         Part(BlockData data, int lx, int ly, int lz, float mass, float[] boxes, boolean log, boolean leaf) {
@@ -64,6 +68,8 @@ public final class RigidStructure {
     float wx, wy, wz;
 
     double sentX = Double.NaN, sentY, sentZ;
+    /** Где стоят сами BlockDisplay: телепортируются только при смене чанка, остальное — translation. */
+    double ax = Double.NaN, ay, az;
     final Quaternionf sentRot = new Quaternionf();
     boolean parked;
     boolean waiting;
