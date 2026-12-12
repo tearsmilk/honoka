@@ -20,6 +20,12 @@ final class RopeEnd {
     double ppx, ppy, ppz;
     boolean hasPrev;
 
+    /** Блок-якорь точечного конца (проверяется раз в секунду); anchored=false — без проверки. */
+    boolean anchored;
+    /** Якорь был с коллизией (бревно, забор) — свободен, когда коллизии не стало; иначе — когда блок стал воздухом. */
+    boolean needSolid;
+    int bx, by, bz;
+
     PhysBlock block;
     /** Точка крепления в системе координат физблока. */
     float lx, ly, lz;
@@ -29,6 +35,14 @@ final class RopeEnd {
     static RopeEnd point(double x, double y, double z) {
         RopeEnd e = new RopeEnd(Kind.POINT);
         e.x = x; e.y = y; e.z = z;
+        return e;
+    }
+
+    static RopeEnd point(double x, double y, double z, int bx, int by, int bz, boolean needSolid) {
+        RopeEnd e = point(x, y, z);
+        e.anchored = true;
+        e.needSolid = needSolid;
+        e.bx = bx; e.by = by; e.bz = bz;
         return e;
     }
 
@@ -52,6 +66,7 @@ final class RopeEnd {
         e.x = x; e.y = y; e.z = z;
         e.player = player; e.since = since;
         e.block = block; e.lx = lx; e.ly = ly; e.lz = lz;
+        e.anchored = anchored; e.needSolid = needSolid; e.bx = bx; e.by = by; e.bz = bz;
         return e;
     }
 
@@ -62,6 +77,7 @@ final class RopeEnd {
         kind = Kind.FREE;
         player = null;
         block = null;
+        anchored = false;
         swing = false;
         hasPrev = false;
         vx = vy = vz = 0;

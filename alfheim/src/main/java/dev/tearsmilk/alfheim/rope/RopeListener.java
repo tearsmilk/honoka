@@ -23,6 +23,7 @@ import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.world.WorldUnloadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.util.BoundingBox;
 import org.bukkit.util.RayTraceResult;
@@ -57,7 +58,12 @@ public final class RopeListener implements Listener {
         Action a = e.getAction();
         if (a != Action.RIGHT_CLICK_AIR && a != Action.RIGHT_CLICK_BLOCK) return;
         Player p = e.getPlayer();
-        if (ropes.blocks().isHolding(p)) return;
+        // клик по блоку, запрещённый защитой (WorldGuard и т.п.); в воздухе событие «отменено» всегда,
+        // там смотрим только на запрет предмета
+        if (a == Action.RIGHT_CLICK_BLOCK ? e.useInteractedBlock() == Event.Result.DENY
+                : e.useItemInHand() == Event.Result.DENY) return;
+        // держит физблок/куклу/структуру — клик достаётся тому модулю
+        if (ropes.busyElsewhere(p)) return;
         e.setUseItemInHand(Event.Result.DENY);
         e.setUseInteractedBlock(Event.Result.DENY);
         e.setCancelled(true);
@@ -77,6 +83,10 @@ public final class RopeListener implements Listener {
         Rope r = ropes.nearestOnRay(p, 1.2);
         if (r != null && (!r.a.pinned() || !r.b.pinned())) {
             RopeEnd end = !r.b.pinned() ? r.b : r.a;
+            if ((end == r.a ? r.b : r.a).kind == RopeEnd.Kind.BODY && !p.hasPermission("alfheim.grab")) {
+                bar(p, "Нет права таскать физблоки");
+                return;
+            }
             RopeEnd self = RopeEnd.player(p.getUniqueId(), ropes.tick());
             end.kind = RopeEnd.Kind.PLAYER;
             end.player = self.player;
@@ -91,19 +101,21 @@ public final class RopeListener implements Listener {
         bar(p, "ПКМ по блоку или физблоку — поставить конец");
     }
 
-    @EventHandler(priority = EventPriority.LOWEST)
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onInteractEntity(PlayerInteractEntityEvent e) {
         Player p = e.getPlayer();
         byte kind = RopeItem.kind(e.getHand() == EquipmentSlot.HAND ? p.getInventory().getItemInMainHand()
                 : p.getInventory().getItemInOffHand());
         if (kind == 0) return;
+        // держит что-то в другом модуле — не отменяем, клик обработает он
+        if (ropes.busyElsewhere(p)) return;
         e.setCancelled(true);
         if (e.getHand() != EquipmentSlot.HAND) return;
-        if (ropes.blocks().isHolding(p)) return;
         if (debounce(p)) return;
         if (p.isSneaking()) { sneakClick(p); return; }
         PhysBlock pb = ropes.blocks().byEntity(e.getRightClicked());
         if (pb == null || !pb.alive()) { bar(p, "К этому привязать нельзя"); return; }
+        if (!p.hasPermission("alfheim.grab")) { bar(p, "Нет права привязывать физблоки"); return; }
         Location eye = p.getEyeLocation();
         BoundingBox bb = new BoundingBox(pb.x() - 0.5, pb.y() - 0.5, pb.z() - 0.5, pb.x() + 0.5, pb.y() + 0.5, pb.z() + 0.5);
         RayTraceResult hit = bb.rayTrace(eye.toVector(), eye.getDirection(), 8.0);
@@ -124,7 +136,8 @@ public final class RopeListener implements Listener {
             z = b.getZ() + 0.5 + f.getModZ() * 0.5;
         }
         double off = ropes.cfg().radius + 0.03;
-        return RopeEnd.point(x + f.getModX() * off, y + f.getModY() * off, z + f.getModZ() * off);
+        return RopeEnd.point(x + f.getModX() * off, y + f.getModY() * off, z + f.getModZ() * off,
+                b.getX(), b.getY(), b.getZ(), RopeManager.hasAnchor(b, true));
     }
 
     private void target(Player p, RopeEnd end, boolean chain, Location fx) {
@@ -139,9 +152,9 @@ public final class RopeListener implements Listener {
             bar(p, "Это тот же физблок");
             return;
         }
-        if (pd.end.kind == RopeEnd.Kind.BODY && !pd.end.block.alive()) {
+        if (!pendingValid(pd)) {
             ropes.clearPending(p);
-            bar(p, "Первый физблок исчез — начни заново");
+            bar(p, "Первый конец исчез — начни заново");
             return;
         }
         ropes.refreshEnd(pd.end);
@@ -150,15 +163,16 @@ public final class RopeListener implements Listener {
         ropes.clearPending(p);
         Rope r = ropes.create(p.getWorld(), pd.chain, pd.end, end, Math.max(1.0, d * ropes.cfg().slack));
         if (r == null) { bar(p, "Слишком много верёвок"); return; }
+        r.owner = p.getUniqueId();
         p.playSound(fx, pd.chain ? Sound.BLOCK_CHAIN_PLACE : Sound.ITEM_LEAD_TIED, SoundCategory.PLAYERS, 1f, 0.9f);
         bar(p, (pd.chain ? "Цепь" : "Верёвка") + " натянута · " + String.format("%.1f", r.length()) + " бл.");
     }
 
     private void attachSelf(Player p, RopeManager.Pending pd) {
         if (!pd.world.equals(p.getWorld())) { ropes.clearPending(p); return; }
-        if (pd.end.kind == RopeEnd.Kind.BODY && !pd.end.block.alive()) {
+        if (!pendingValid(pd)) {
             ropes.clearPending(p);
-            bar(p, "Физблок исчез — начни заново");
+            bar(p, "Первый конец исчез — начни заново");
             return;
         }
         ropes.refreshEnd(pd.end);
@@ -171,6 +185,7 @@ public final class RopeListener implements Listener {
         ropes.clearPending(p);
         Rope r = ropes.create(p.getWorld(), pd.chain, pd.end, self, Math.max(1.0, d));
         if (r == null) { bar(p, "Слишком много верёвок"); return; }
+        r.owner = p.getUniqueId();
         p.playSound(l, Sound.ITEM_ARMOR_EQUIP_LEATHER, SoundCategory.PLAYERS, 0.8f, 1.2f);
         bar(p, self.swing ? "На верёвке · W — раскачка · колесо — длина · пробел — прыжок · shift — отпустить"
                 : "Тащишь физблок · колесо — длина · shift+ПКМ — снять");
@@ -184,10 +199,24 @@ public final class RopeListener implements Listener {
             if (at != null) r = (Rope) at[0];
         }
         if (r == null) { bar(p, "Рядом нет верёвок"); return; }
+        if (r.owner != null && !r.owner.equals(p.getUniqueId()) && !p.hasPermission("alfheim.admin")) {
+            bar(p, "Это чужая верёвка");
+            return;
+        }
         Location m = new Location(r.world, r.x[r.n / 2], r.y[r.n / 2], r.z[r.n / 2]);
         p.playSound(m, r.chain ? Sound.BLOCK_CHAIN_BREAK : Sound.ITEM_LEAD_UNTIED, SoundCategory.PLAYERS, 1f, 1f);
         ropes.remove(r);
         bar(p, r.chain ? "Цепь снята" : "Верёвка снята");
+    }
+
+    /** Первый конец ещё существует: физблок жив, блок-якорь на месте. */
+    private static boolean pendingValid(RopeManager.Pending pd) {
+        RopeEnd e = pd.end;
+        if (e.kind == RopeEnd.Kind.BODY) return e.block != null && e.block.alive();
+        if (e.kind == RopeEnd.Kind.POINT && e.anchored && pd.world.isChunkLoaded(e.bx >> 4, e.bz >> 4)) {
+            return RopeManager.hasAnchor(pd.world.getBlockAt(e.bx, e.by, e.bz), e.needSolid);
+        }
+        return true;
     }
 
     private static double dist(RopeEnd a, RopeEnd b) {
@@ -202,7 +231,7 @@ public final class RopeListener implements Listener {
         Player p = e.getPlayer();
         if (RopeItem.kind(p.getInventory().getItem(e.getPreviousSlot())) == 0) return;
         Object[] at = ropes.attached(p);
-        if (at == null) return;
+        if (at == null || ropes.busyElsewhere(p)) return;
         int d = e.getNewSlot() - e.getPreviousSlot();
         if (d > 4) d -= 9;
         if (d < -4) d += 9;
@@ -230,4 +259,8 @@ public final class RopeListener implements Listener {
 
     @EventHandler
     public void onWorld(PlayerChangedWorldEvent e) { ropes.removePlayer(e.getPlayer().getUniqueId()); }
+
+    /** Выгрузка мира: верёвки и коллайдер мира не должны держать его в памяти. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onWorldUnload(WorldUnloadEvent e) { ropes.removeWorld(e.getWorld()); }
 }

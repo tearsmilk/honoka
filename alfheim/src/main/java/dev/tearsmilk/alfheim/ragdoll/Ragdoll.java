@@ -166,17 +166,33 @@ final class Ragdoll {
         for (int id : ids) pw.bi.activateBody(id);
     }
 
-    /** Заморозить (кинематика, без скорости) — пока вокруг не построен меш мира или рядом нет игроков. */
+    /** Скорости частей на момент заморозки (линейная xyz, угловая xyz) — возвращаются при разморозке. */
+    private final float[][] savedVel = new float[N][6];
+
+    /**
+     * Заморозить (кинематика, на месте) — пока вокруг не построен меш мира или рядом нет игроков.
+     * Скорости запоминаются и восстанавливаются: летящая кукла продолжает полёт, а не падает с места.
+     */
     void freeze(boolean on) {
         if (on == frozen) return;
         frozen = on;
-        for (int id : ids) {
+        for (int i = 0; i < N; i++) {
+            int id = ids[i];
+            float[] sv = savedVel[i];
             if (on) {
+                pw.bi.getLinearVelocity(id, tmpVel);
+                sv[0] = tmpVel.getX(); sv[1] = tmpVel.getY(); sv[2] = tmpVel.getZ();
+                pw.bi.getAngularVelocity(id, tmpVel);
+                sv[3] = tmpVel.getX(); sv[4] = tmpVel.getY(); sv[5] = tmpVel.getZ();
                 pw.bi.setLinearVelocity(id, 0f, 0f, 0f);
                 pw.bi.setAngularVelocity(id, 0f, 0f, 0f);
             }
             pw.bi.setMotionType(id, on ? EMotionType.Kinematic : EMotionType.Dynamic,
                     on ? EActivation.DontActivate : EActivation.Activate);
+            if (!on) {
+                pw.bi.setLinearVelocity(id, sv[0], sv[1], sv[2]);
+                pw.bi.setAngularVelocity(id, sv[3], sv[4], sv[5]);
+            }
         }
     }
 

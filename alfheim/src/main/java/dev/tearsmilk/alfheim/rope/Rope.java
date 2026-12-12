@@ -17,6 +17,10 @@ final class Rope {
     final double[] x, y, z, px, py, pz;
     final RopeEnd a, b;
 
+    /** Владелец (кто натянул) — снять чужую верёвку может только он или админ. */
+    java.util.UUID owner;
+    /** Картинка грубее решателя: один BlockDisplay на {@code stride} сегментов, всего {@code m}. */
+    final int stride, m;
     BlockDisplay[] displays;
     final double[] sentX, sentY, sentZ, sentDx, sentDy, sentDz;
 
@@ -35,7 +39,8 @@ final class Rope {
     int still;
     double lastAx = Double.NaN, lastAy, lastAz, lastBx, lastBy, lastBz;
 
-    Rope(int id, World world, boolean chain, RopeEnd a, RopeEnd b, double length, double segTarget, int maxSegs) {
+    Rope(int id, World world, boolean chain, RopeEnd a, RopeEnd b, double length, double segTarget, int maxSegs,
+         int maxDisplays) {
         this.id = id;
         this.world = world;
         this.chain = chain;
@@ -45,8 +50,10 @@ final class Rope {
         this.segLen = length / n;
         x = new double[n + 1]; y = new double[n + 1]; z = new double[n + 1];
         px = new double[n + 1]; py = new double[n + 1]; pz = new double[n + 1];
-        sentX = new double[n]; sentY = new double[n]; sentZ = new double[n];
-        sentDx = new double[n]; sentDy = new double[n]; sentDz = new double[n];
+        this.stride = Math.max(1, (n + Math.max(1, maxDisplays) - 1) / Math.max(1, maxDisplays));
+        this.m = (n + stride - 1) / stride;
+        sentX = new double[m]; sentY = new double[m]; sentZ = new double[m];
+        sentDx = new double[m]; sentDy = new double[m]; sentDz = new double[m];
         contact = new boolean[n + 1];
         java.util.Arrays.fill(sentX, Double.NaN);
         for (int i = 0; i <= n; i++) {
@@ -60,6 +67,10 @@ final class Rope {
     }
 
     double length() { return segLen * n; }
+
+    /** Первый и последний узел картинки j. */
+    int from(int j) { return j * stride; }
+    int to(int j) { return Math.min(n, (j + 1) * stride); }
 
     boolean pinned(int i) { return i == 0 ? a.pinned() : i == n && b.pinned(); }
 

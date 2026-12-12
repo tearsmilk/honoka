@@ -94,6 +94,8 @@ public final class RagdollManager implements PhysicsModule {
         long lastImpact;
         long born;
         float pvx, pvy, pvz;
+        /** pv устарела (кукла спала/была заморожена) — на следующем шаге только запомнить скорость. */
+        boolean pvStale;
 
         Doll(Ragdoll rd, World world, DollLook look, String skinKey) {
             this.rd = rd;
@@ -117,6 +119,8 @@ public final class RagdollManager implements PhysicsModule {
         this.blocks = blocks;
         this.skins = new SkinColors(plugin);
         this.cfg = RagdollSettings.load(config);
+        // держит куклу — «занят» для других модулей (физблоки, структуры, верёвки)
+        blocks.addHoldCheck(this::isHolding);
     }
 
     public void reload(FileConfiguration config) { this.cfg = RagdollSettings.load(config); }
@@ -152,7 +156,9 @@ public final class RagdollManager implements PhysicsModule {
      */
     public Doll spawn(World w, double x, double y, double z, float yaw, DollLook look, String skinKey,
                       Vector vel, Vector spin, int life) {
-        if (!ensureShared() || look == null) return null;
+        if (!ensureShared() || look == null || w == null) return null;
+        // мир мог выгрузиться (асинхронный путь команды): rt.world() создал бы для него новый физ-мир
+        if (Bukkit.getWorld(w.getUID()) != w) return null;
         while (dolls.size() >= cfg.max) despawn(dolls.get(0), true);
         PhysicsWorld pw = rt.world(w);
         Quaternionf q = Ragdoll.facing(yaw);
@@ -168,9 +174,18 @@ public final class RagdollManager implements PhysicsModule {
         d.life = life;
         d.born = tick;
         d.pvx = v.x; d.pvy = v.y; d.pvz = v.z;
-        buildPieces(d);
         dolls.add(d);
+        boolean built;
+        try {
+            built = buildPieces(d);
+        } catch (Throwable t) {
+            plugin.getLogger().warning("[ragdoll] не удалось создать куклу: " + t);
+            built = false;
+        }
+        // спавн сущностей отменён (защита региона и т.п.) — убрать всё созданное, моба не трогать
+        if (!built) { despawn(d, false); return null; }
         render(d, true);
+        if (d.dead) return null;
         if (skinKey != null && !d.skinned) {
             Material[] c = skins.cached(skinKey);
             if (c != null) reskin(d, c);
@@ -263,7 +278,8 @@ public final class RagdollManager implements PhysicsModule {
 
     // ------------------------------------------------------------------ сущности
 
-    private void buildPieces(Doll d) {
+    /** false — какую-то сущность не дали заспавнить (отменённый EntitySpawnEvent). */
+    private boolean buildPieces(Doll d) {
         DollLook l = d.look;
         if (l.headItem != null) {
             addItem(d, Ragdoll.HEAD, l.headItem);
@@ -291,8 +307,11 @@ public final class RagdollManager implements PhysicsModule {
                 prep(it);
             });
             d.hitboxes[i] = hb;
+            if (!hb.isValid()) return false;
             byEntity.put(hb.getUniqueId(), new Hit(d, part));
         }
+        for (Piece pc : d.pieces) if (!pc.entity.isValid()) return false;
+        return true;
     }
 
     private static void prep(Entity e) {
@@ -357,7 +376,7 @@ public final class RagdollManager implements PhysicsModule {
             d.world.playSound(new Location(d.world, d.x(), d.y(), d.z()), Sound.ENTITY_GENERIC_EXTINGUISH_FIRE,
                     SoundCategory.NEUTRAL, 0.35f, 1.6f);
         }
-        for (Piece pc : d.pieces) pc.entity.remove();
+        for (Piece pc : d.pieces) if (pc.entity != null) pc.entity.remove();
         for (Interaction hb : d.hitboxes) {
             if (hb == null) continue;
             byEntity.remove(hb.getUniqueId());
@@ -376,10 +395,16 @@ public final class RagdollManager implements PhysicsModule {
         for (Doll d : new ArrayList<>(dolls)) if (d.world.equals(w)) despawn(d, false);
     }
 
+    /** Части — отдельные непостоянные сущности: выгрузка чанка любой из них ломает куклу. */
     public void removeChunk(World w, int cx, int cz) {
         for (Doll d : new ArrayList<>(dolls)) {
-            if (d.world.equals(w) && ((int) Math.floor(d.x()) >> 4) == cx && ((int) Math.floor(d.z()) >> 4) == cz) {
-                despawn(d, false);
+            if (!d.world.equals(w)) continue;
+            for (int i = 0; i < Ragdoll.N; i++) {
+                double[] c = d.rd.pos[i];
+                if (((int) Math.floor(c[0]) >> 4) == cx && ((int) Math.floor(c[2]) >> 4) == cz) {
+                    despawn(d, false);
+                    break;
+                }
             }
         }
     }
@@ -437,6 +462,7 @@ public final class RagdollManager implements PhysicsModule {
         rd.setVelocity(g.part, dir.getX() * sp + pv.getX(), dir.getY() * sp + pv.getY() + 2, dir.getZ() * sp + pv.getZ());
         rd.activate();
         g.doll.life = Math.max(g.doll.life, 100);
+        g.doll.pvStale = true; // скачок скорости от броска — не «удар о землю»
         p.getWorld().playSound(p.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, SoundCategory.PLAYERS, 0.8f, 0.7f);
     }
 
@@ -458,6 +484,7 @@ public final class RagdollManager implements PhysicsModule {
         d.rd.kick(dir.getX() * all, all * 0.4, dir.getZ() * all);
         d.rd.activate();
         d.life = Math.max(d.life, 100);
+        d.pvStale = true; // скачок скорости от удара — не «удар о землю»
         d.world.playSound(new Location(d.world, px, py, pz), Sound.ENTITY_PLAYER_ATTACK_STRONG, SoundCategory.PLAYERS, 0.8f, 1.0f);
         d.world.spawnParticle(Particle.CRIT, px, py, pz, 5, 0.1, 0.1, 0.1, 0.1);
     }
@@ -559,8 +586,8 @@ public final class RagdollManager implements PhysicsModule {
     public void postStep(long t) {
         if (dolls.isEmpty()) return;
         for (Doll d : new ArrayList<>(dolls)) {
-            if (d.rd.frozen()) continue;
-            if (!d.rd.active() && !Double.isNaN(d.sentPos[Ragdoll.TORSO][0])) continue;
+            if (d.rd.frozen()) { d.pvStale = true; continue; }
+            if (!d.rd.active() && !Double.isNaN(d.sentPos[Ragdoll.TORSO][0])) { d.pvStale = true; continue; }
             d.rd.readBack();
             if (d.y() < d.world.getMinHeight() - 64) { despawn(d, false); continue; }
             render(d, false);
@@ -587,6 +614,7 @@ public final class RagdollManager implements PhysicsModule {
         float vx = v.getX(), vy = v.getY(), vz = v.getZ();
         float ddx = vx - d.pvx, ddy = vy - d.pvy, ddz = vz - d.pvz;
         d.pvx = vx; d.pvy = vy; d.pvz = vz;
+        if (d.pvStale) { d.pvStale = false; return; }
         double dv = Math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
         if (dv < 5.0 || tick - d.lastImpact < 5 || tick - d.born < 2) return;
         boolean held = false;
@@ -620,7 +648,8 @@ public final class RagdollManager implements PhysicsModule {
                 }
             }
             Interaction hb = d.hitboxes[i];
-            if (hb != null && hb.isValid()) {
+            if (hb != null && !hb.isValid()) { despawn(d, false); return; }
+            if (hb != null) {
                 if (rotated) resizeHitbox(d, i, hb, q);
                 if (moved || rotated) hb.teleport(new Location(d.world, c[0], c[1] - d.hbSize[i][1] / 2.0, c[2]));
             }
@@ -668,12 +697,22 @@ public final class RagdollManager implements PhysicsModule {
             boolean ok;
             try { ok = profile.complete(true); } catch (Throwable t) { ok = false; }
             final boolean found = ok;
-            Bukkit.getScheduler().runTask(plugin, () -> {
-                if (!plugin.isEnabled()) return;
-                Doll d = spawnPlayer(profile, feet, yaw, vel, spin, cfg.commandLifetimeTicks);
-                reply.accept(d == null ? "<red>физика не готова или нет места"
-                        : "кукла <white>" + name + "</white> готова" + (found ? "" : " (скин не найден — Стив)"));
-            });
+            if (!plugin.isEnabled()) return;
+            try {
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (!plugin.isEnabled()) return;
+                    World w = feet.isWorldLoaded() ? feet.getWorld() : null;
+                    if (w == null || Bukkit.getWorld(w.getUID()) != w) {
+                        reply.accept("<red>мир выгружен — кукла не создана");
+                        return;
+                    }
+                    Doll d = spawnPlayer(profile, feet, yaw, vel, spin, cfg.commandLifetimeTicks);
+                    reply.accept(d == null ? "<red>физика не готова или нет места"
+                            : "кукла <white>" + name + "</white> готова" + (found ? "" : " (скин не найден — Стив)"));
+                });
+            } catch (RuntimeException ex) {
+                // плагин выключили, пока шёл запрос профиля
+            }
         });
     }
 }

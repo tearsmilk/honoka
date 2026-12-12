@@ -76,6 +76,20 @@ public final class RopeManager implements PhysicsModule {
         RopeItem.init(plugin);
         reloadIfNeeded();
         cleanupStray();
+        // игрок на верёвке (качается/тащит её) «занят»: другие модули не реагируют на его клики
+        blocks.addHoldCheck(p -> !selfCheck && attached(p) != null);
+    }
+
+    private boolean selfCheck;
+
+    /** Игрок держит что-то в другом модуле (физблок, куклу, структуру) — верёвка на клик не реагирует. */
+    boolean busyElsewhere(Player p) {
+        selfCheck = true;
+        try {
+            return blocks.isBusy(p);
+        } finally {
+            selfCheck = false;
+        }
     }
 
     RopeSettings cfg() { return cfg; }
@@ -104,7 +118,12 @@ public final class RopeManager implements PhysicsModule {
         RopeSettings.Kind k = chain ? cfg.chain : cfg.rope;
         length = Math.max(1.0, Math.min(cfg.maxLength, length));
         int maxSegs = (int) Math.ceil(cfg.maxLength / 0.15);
-        Rope r = new Rope(nextId++, w, chain, a, b, length, k.segment, Math.min(160, maxSegs));
+        int shown = 0;
+        for (Rope o : ropes) shown += o.m;
+        int left = cfg.maxDisplays - shown;
+        if (left < 2) return null;
+        Rope r = new Rope(nextId++, w, chain, a, b, length, k.segment, Math.min(160, maxSegs),
+                Math.min(cfg.renderSegments, left));
         RopeRenderer.spawn(r, k);
         ropes.add(r);
         return r;
@@ -121,6 +140,14 @@ public final class RopeManager implements PhysicsModule {
     }
 
     List<Rope> ropes() { return ropes; }
+
+    /** Мир выгружается: снять его верёвки, ожидающие концы и коллайдер (держит ссылку на World). */
+    public void removeWorld(World w) {
+        UUID id = w.getUID();
+        for (Rope r : new ArrayList<>(ropes)) if (r.world.getUID().equals(id)) remove(r);
+        pending.values().removeIf(pd -> pd.world.getUID().equals(id));
+        colliders.remove(id);
+    }
 
     Pending pending(Player p) { return pending.get(p.getUniqueId()); }
 
@@ -197,13 +224,16 @@ public final class RopeManager implements PhysicsModule {
         reloadIfNeeded();
         Map<World, List<Player>> playersBy = new IdentityHashMap<>();
         for (Player p : Bukkit.getOnlinePlayers()) playersBy.computeIfAbsent(p.getWorld(), k -> new ArrayList<>()).add(p);
-        double park2 = rt.cfg().parkDistance * rt.cfg().parkDistance;
+        double park = rt.cfg().parkDistance;
+        if (t % 100 == 0) colliders.keySet().removeIf(id -> Bukkit.getWorld(id) == null);
         for (Rope r : new ArrayList<>(ropes)) {
             if (Bukkit.getWorld(r.world.getUID()) == null) { remove(r); continue; }
+            // раз в секунду: точечные якоря — блок на месте? иначе конец свободен
+            if ((t + r.id) % 20 == 0) { checkAnchor(r, r.a); checkAnchor(r, r.b); }
             refresh(r, r.a);
             refresh(r, r.b);
             if (!r.a.pinned() && !r.b.pinned()) { remove(r); continue; }
-            r.parked = !near(r, playersBy.get(r.world), park2);
+            r.parked = !near(r, playersBy.get(r.world), park);
             if (r.parked) continue;
             for (int side = 0; side < 2; side++) {
                 RopeEnd e = r.end(side);
@@ -261,15 +291,51 @@ public final class RopeManager implements PhysicsModule {
         remove(r);
     }
 
-    private static boolean near(Rope r, List<Player> ps, double park2) {
+    /**
+     * Как у физблоков: parkDistance &lt;= 0 — не парковать никогда; иначе «рядом», если игрок в park от любого
+     * конца или в park + L/2 от середины. Пока на конце висит активный (не запаркованный) физблок —
+     * не парковать, иначе он сорвётся с верёвки.
+     */
+    private static boolean near(Rope r, List<Player> ps, double park) {
+        if (park <= 0) return true;
+        for (int side = 0; side < 2; side++) {
+            RopeEnd e = r.end(side);
+            if (e.kind == RopeEnd.Kind.BODY && e.block != null && e.block.alive() && !e.block.frozen()) return true;
+        }
         if (ps == null) return false;
         double cx = r.x[r.n / 2], cz = r.z[r.n / 2];
-        double reach = park2 + r.length() * r.length();
+        double park2 = park * park;
+        double mid = park + r.length() / 2;
+        double mid2 = mid * mid;
         for (Player p : ps) {
-            double dx = p.getX() - cx, dz = p.getZ() - cz;
-            if (dx * dx + dz * dz <= reach) return true;
+            double px = p.getX(), pz = p.getZ();
+            if (sq(px - cx, 0, pz - cz) <= mid2) return true;
+            if (sq(px - r.a.x, 0, pz - r.a.z) <= park2 || sq(px - r.b.x, 0, pz - r.b.z) <= park2) return true;
         }
         return false;
+    }
+
+    /** Точечный конец: блок-якорь сломан/стал физблоком/взорван (пустая коллизия) — конец свободен. */
+    private void checkAnchor(Rope r, RopeEnd e) {
+        if (e.kind != RopeEnd.Kind.POINT || !e.anchored) return;
+        if (!r.world.isChunkLoaded(e.bx >> 4, e.bz >> 4)) return;
+        org.bukkit.block.Block b = r.world.getBlockAt(e.bx, e.by, e.bz);
+        if (!hasAnchor(b, e.needSolid)) {
+            e.free();
+            r.asleep = false;
+            r.still = 0;
+        }
+    }
+
+    /** Держит ли блок якорь: needSolid — есть коллизия, иначе — просто не воздух. */
+    static boolean hasAnchor(org.bukkit.block.Block b, boolean needSolid) {
+        if (b.getType().isAir()) return false;
+        if (!needSolid) return true;
+        try {
+            return !b.getCollisionShape().getBoundingBoxes().isEmpty();
+        } catch (Throwable ex) {
+            return b.getType().isSolid();
+        }
     }
 
     /** Обновить положение конца; невалидный конец становится свободным. */
