@@ -50,6 +50,7 @@ public final class BlockManager {
     private final List<PhysBlock> blocks = new ArrayList<>();
     private final Map<UUID, PhysBlock> byEntity = new HashMap<>();
     private final Map<UUID, Hold> holds = new HashMap<>();
+    private final List<PhysicsModule> modules = new ArrayList<>();
     private int nextId;
     private long tick;
 
@@ -57,7 +58,6 @@ public final class BlockManager {
     private final Quat tmpRot = new Quat();
     private final Vec3 tmpVel = new Vec3();
     private double[] pushPoints = new double[96];
-    private final List<PhysicsModule> modules = new ArrayList<>();
 
     static final class Hold {
         PhysBlock pb;
@@ -78,7 +78,37 @@ public final class BlockManager {
 
     private Settings cfg() { return rt.cfg(); }
 
-    public void addModule(PhysicsModule m) { modules.add(m); }
+    // ------------------------------------------------------------------ модули
+
+    /** Подключить модуль: preStep — перед шагом Jolt, postStep — после, в том же тике. */
+    public void addModule(PhysicsModule m) {
+        if (m != null && !modules.contains(m)) modules.add(m);
+    }
+
+    public void removeModule(PhysicsModule m) { modules.remove(m); }
+
+    /** Остановить модули (до solidifyAll и остановки физики). */
+    public void shutdownModules() {
+        for (PhysicsModule m : new ArrayList<>(modules)) {
+            try {
+                m.shutdown();
+            } catch (Throwable t) {
+                plugin.getLogger().log(java.util.logging.Level.WARNING, "ошибка остановки модуля " + m.getClass().getSimpleName(), t);
+            }
+        }
+        modules.clear();
+    }
+
+    private void runModules(boolean pre) {
+        for (int i = 0; i < modules.size(); i++) {
+            PhysicsModule m = modules.get(i);
+            try {
+                if (pre) m.preStep(tick); else m.postStep(tick);
+            } catch (Throwable t) {
+                plugin.getLogger().log(java.util.logging.Level.SEVERE, "ошибка модуля " + m.getClass().getSimpleName(), t);
+            }
+        }
+    }
 
     public int count() { return blocks.size(); }
     public long currentTick() { return tick; }
@@ -178,13 +208,6 @@ public final class BlockManager {
             }
         }
         remove(pb);
-    }
-
-    /** Остановить модули физики (до runtime.shutdown()). */
-    public void shutdownModules() {
-        for (PhysicsModule m : modules) {
-            try { m.shutdown(); } catch (Throwable t) { plugin.getLogger().warning("module shutdown: " + t); }
-        }
     }
 
     public void solidifyAll() {
@@ -369,7 +392,8 @@ public final class BlockManager {
             pw.players.update(ps, pushPoints, n, tick, c.playerPush);
         }
 
-        for (PhysicsModule m : modules) m.preStep(tick);
+        runModules(true);
+
         for (PhysicsWorld pw : rt.worlds()) pw.step(c);
 
         // чтение результатов и рендер
@@ -381,7 +405,6 @@ public final class BlockManager {
             render(pb);
             impact(pb, c);
         }
-        for (PhysicsModule m : modules) m.postStep(tick);
 
         // перестроенные секции будят соседние тела (сломали блок под ними)
         for (PhysicsWorld pw : rt.worlds()) {
@@ -399,6 +422,8 @@ public final class BlockManager {
             pw.collision.verify(tick, c.sectionVerify, 200);
             if (tick % 20 == 0) pw.collision.evict(tick, c.sectionIdle);
         }
+
+        runModules(false);
     }
 
     private void holdStep(Settings c) {

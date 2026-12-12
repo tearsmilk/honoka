@@ -6,6 +6,8 @@ import dev.tearsmilk.alfheim.structure.StructureListener;
 import dev.tearsmilk.alfheim.structure.StructureManager;
 import dev.tearsmilk.alfheim.rope.RopeListener;
 import dev.tearsmilk.alfheim.rope.RopeManager;
+import dev.tearsmilk.alfheim.ragdoll.RagdollListener;
+import dev.tearsmilk.alfheim.ragdoll.RagdollManager;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
@@ -17,6 +19,7 @@ public final class Alfheim extends JavaPlugin {
     private BlockManager blocks;
     private StructureManager structures;
     private RopeManager ropes;
+    private RagdollManager ragdolls;
     private BukkitTask task;
 
     @Override
@@ -41,6 +44,9 @@ public final class Alfheim extends JavaPlugin {
         ropes = new RopeManager(this, runtime, blocks);
         blocks.addModule(ropes);
         Bukkit.getPluginManager().registerEvents(new RopeListener(ropes), this);
+        ragdolls = new RagdollManager(this, runtime, blocks, getConfig());
+        blocks.addModule(ragdolls);
+        Bukkit.getPluginManager().registerEvents(new RagdollListener(this, ragdolls, blocks), this);
         AlfheimCommand cmd = new AlfheimCommand(this);
         var pc = getCommand("alfheim");
         if (pc != null) { pc.setExecutor(cmd); pc.setTabCompleter(cmd); }
@@ -56,8 +62,8 @@ public final class Alfheim extends JavaPlugin {
     @Override
     public void onDisable() {
         if (task != null) task.cancel();
-        if (blocks != null) blocks.shutdownModules();
         if (blocks != null) {
+            try { blocks.shutdownModules(); } catch (Throwable t) { getLogger().warning("modules: " + t); }
             try { blocks.solidifyAll(); } catch (Throwable t) { getLogger().warning("solidify: " + t); }
         }
         if (runtime != null) runtime.shutdown();
@@ -67,11 +73,13 @@ public final class Alfheim extends JavaPlugin {
         reloadConfig();
         settings = Settings.load(getConfig());
         if (runtime != null) runtime.reconfigure(settings);
+        if (ragdolls != null) ragdolls.reload(getConfig());
     }
 
     public PhysicsRuntime runtime() { return runtime; }
     public BlockManager blocks() { return blocks; }
     public StructureManager structures() { return structures; }
     public RopeManager ropes() { return ropes; }
+    public RagdollManager ragdolls() { return ragdolls; }
     public Settings settings() { return settings; }
 }
