@@ -1,0 +1,62 @@
+package dev.tearsmilk.alfheim;
+
+import dev.tearsmilk.alfheim.block.BlockManager;
+import dev.tearsmilk.alfheim.physics.PhysicsRuntime;
+import org.bukkit.Bukkit;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
+
+/** Alfheim — выжимка 26.3. Ядро: физика Jolt на BlockDisplay без ресурспака. */
+public final class Alfheim extends JavaPlugin {
+    private Settings settings;
+    private PhysicsRuntime runtime;
+    private BlockManager blocks;
+    private BukkitTask task;
+
+    @Override
+    public void onEnable() {
+        saveDefaultConfig();
+        settings = Settings.load(getConfig());
+        Wand.init(this);
+        runtime = new PhysicsRuntime(this, settings);
+        long t0 = System.nanoTime();
+        if (runtime.init()) {
+            getLogger().info("Jolt " + runtime.version() + " запущен за " + (System.nanoTime() - t0) / 1_000_000
+                    + " мс, потоков " + runtime.threads() + "; самотест: " + runtime.selfTest());
+        } else {
+            getLogger().severe("Физика Jolt не запущена: " + runtime.error());
+        }
+        blocks = new BlockManager(this, runtime);
+        blocks.cleanupStray();
+        Bukkit.getPluginManager().registerEvents(new PhysListener(this, runtime, blocks), this);
+        AlfheimCommand cmd = new AlfheimCommand(this);
+        var pc = getCommand("alfheim");
+        if (pc != null) { pc.setExecutor(cmd); pc.setTabCompleter(cmd); }
+        task = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            try {
+                blocks.tick();
+            } catch (Throwable t) {
+                getLogger().log(java.util.logging.Level.SEVERE, "ошибка тика физики", t);
+            }
+        }, 1L, 1L);
+    }
+
+    @Override
+    public void onDisable() {
+        if (task != null) task.cancel();
+        if (blocks != null) {
+            try { blocks.solidifyAll(); } catch (Throwable t) { getLogger().warning("solidify: " + t); }
+        }
+        if (runtime != null) runtime.shutdown();
+    }
+
+    void reloadSettings() {
+        reloadConfig();
+        settings = Settings.load(getConfig());
+        if (runtime != null) runtime.reconfigure(settings);
+    }
+
+    public PhysicsRuntime runtime() { return runtime; }
+    public BlockManager blocks() { return blocks; }
+    public Settings settings() { return settings; }
+}
