@@ -21,7 +21,7 @@ import org.bukkit.util.Vector;
 
 public final class AlfheimCommand implements TabExecutor {
     private static final List<String> SUBS = List.of("spawn", "spawnat", "convert", "wand", "explode",
-            "gravity", "solidify", "clear", "stats", "reload");
+            "gravity", "solidify", "clear", "stats", "reload", "lift", "structures");
     private final Alfheim plugin;
 
     AlfheimCommand(Alfheim plugin) { this.plugin = plugin; }
@@ -117,6 +117,22 @@ public final class AlfheimCommand implements TabExecutor {
                 msg(s, "самотест: " + rt.selfTest());
             }
             case "reload" -> { plugin.reloadSettings(); msg(s, "конфиг перечитан"); }
+            case "lift" -> {
+                if (!(s instanceof Player p)) { msg(s, "только игрок"); return true; }
+                int r = a.length > 1 ? parseInt(a[1], 8) : 8;
+                Block c = p.getTargetBlockExact(48);
+                if (c == null) { msg(s, "<red>смотри на блок"); return true; }
+                var st = plugin.structures().lift(c, r);
+                if (st == null) msg(s, "<red>не вышло (лимит структур, нечего поднимать или нет места для тел)");
+                else msg(s, "структура: <white>" + st.size() + "</white> блоков, масса <white>" + Math.round(st.mass()) + "</white>");
+            }
+            case "structures" -> {
+                var sm = plugin.structures();
+                String act = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
+                if (act.equals("clear")) { int n = sm.count(); sm.clear(); msg(s, "структур удалено: <white>" + n); }
+                else if (act.equals("solidify")) { int n = sm.count(); sm.solidifyAll(); msg(s, "структур возвращено: <white>" + n); }
+                else msg(s, "структур <white>" + sm.count() + "</white>, блоков в них <white>" + sm.blockCount() + "</white> (structures clear|solidify)");
+            }
             default -> msg(s, "<red>неизвестно: " + sub);
         }
         return true;

@@ -81,6 +81,8 @@ public final class PhysicsWorld {
         public float gravityFactor = 1f;
         public boolean pushable = true;
         public boolean active = true;
+        /** true — масса, центр масс и инерция считаются по форме (плотности под-форм), mass игнорируется. */
+        public boolean massFromShape;
     }
 
     public int createBody(BodySpec b, Settings cfg) {
@@ -106,6 +108,7 @@ public final class PhysicsWorld {
                     .setMaxLinearVelocity(Math.max(5f, cfg.maxSpeed))
                     .setOverrideMassProperties(EOverrideMassProperties.CalculateInertia)
                     .setMassPropertiesOverride(mp);
+            if (b.massFromShape) s.setOverrideMassProperties(EOverrideMassProperties.CalculateMassAndInertia);
             Body body = bi.createBody(s);
             int id = body.getId();
             bi.addBody(id, b.active ? EActivation.Activate : EActivation.DontActivate);

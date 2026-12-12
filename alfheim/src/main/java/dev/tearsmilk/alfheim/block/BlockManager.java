@@ -5,6 +5,7 @@ import com.github.stephengold.joltjni.RVec3;
 import com.github.stephengold.joltjni.Vec3;
 import com.github.stephengold.joltjni.enumerate.EActivation;
 import dev.tearsmilk.alfheim.Settings;
+import dev.tearsmilk.alfheim.physics.PhysicsModule;
 import dev.tearsmilk.alfheim.physics.PhysicsRuntime;
 import dev.tearsmilk.alfheim.physics.PhysicsWorld;
 import java.util.ArrayList;
@@ -51,6 +52,8 @@ public final class BlockManager {
     private final Map<UUID, Hold> holds = new HashMap<>();
     private int nextId;
     private long tick;
+    private final List<PhysicsModule> modules = new ArrayList<>();
+    public void addModule(PhysicsModule m){modules.add(m);}
 
     private final RVec3 tmpPos = new RVec3();
     private final Quat tmpRot = new Quat();
@@ -174,6 +177,13 @@ public final class BlockManager {
             }
         }
         remove(pb);
+    }
+
+    /** Остановить модули физики (до runtime.shutdown()). */
+    public void shutdownModules() {
+        for (PhysicsModule m : modules) {
+            try { m.shutdown(); } catch (Throwable t) { plugin.getLogger().warning("module shutdown: " + t); }
+        }
     }
 
     public void solidifyAll() {
@@ -358,6 +368,7 @@ public final class BlockManager {
             pw.players.update(ps, pushPoints, n, tick, c.playerPush);
         }
 
+        for (PhysicsModule m : modules) m.preStep(tick);
         for (PhysicsWorld pw : rt.worlds()) pw.step(c);
 
         // чтение результатов и рендер
@@ -369,6 +380,7 @@ public final class BlockManager {
             render(pb);
             impact(pb, c);
         }
+        for (PhysicsModule m : modules) m.postStep(tick);
 
         // перестроенные секции будят соседние тела (сломали блок под ними)
         for (PhysicsWorld pw : rt.worlds()) {

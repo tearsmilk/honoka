@@ -2,6 +2,8 @@ package dev.tearsmilk.alfheim;
 
 import dev.tearsmilk.alfheim.block.BlockManager;
 import dev.tearsmilk.alfheim.physics.PhysicsRuntime;
+import dev.tearsmilk.alfheim.structure.StructureListener;
+import dev.tearsmilk.alfheim.structure.StructureManager;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
@@ -11,6 +13,7 @@ public final class Alfheim extends JavaPlugin {
     private Settings settings;
     private PhysicsRuntime runtime;
     private BlockManager blocks;
+    private StructureManager structures;
     private BukkitTask task;
 
     @Override
@@ -29,6 +32,9 @@ public final class Alfheim extends JavaPlugin {
         blocks = new BlockManager(this, runtime);
         blocks.cleanupStray();
         Bukkit.getPluginManager().registerEvents(new PhysListener(this, runtime, blocks), this);
+        structures = new StructureManager(this, runtime, blocks);
+        blocks.addModule(structures);
+        Bukkit.getPluginManager().registerEvents(new StructureListener(structures, blocks), this);
         AlfheimCommand cmd = new AlfheimCommand(this);
         var pc = getCommand("alfheim");
         if (pc != null) { pc.setExecutor(cmd); pc.setTabCompleter(cmd); }
@@ -44,6 +50,7 @@ public final class Alfheim extends JavaPlugin {
     @Override
     public void onDisable() {
         if (task != null) task.cancel();
+        if (blocks != null) blocks.shutdownModules();
         if (blocks != null) {
             try { blocks.solidifyAll(); } catch (Throwable t) { getLogger().warning("solidify: " + t); }
         }
@@ -58,5 +65,6 @@ public final class Alfheim extends JavaPlugin {
 
     public PhysicsRuntime runtime() { return runtime; }
     public BlockManager blocks() { return blocks; }
+    public StructureManager structures() { return structures; }
     public Settings settings() { return settings; }
 }

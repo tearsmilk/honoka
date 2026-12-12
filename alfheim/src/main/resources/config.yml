@@ -46,3 +46,30 @@ explosions:
   power: 1.0
   # радиус толчка существующих физблоков = сила взрыва * это
   push-radius-mul: 2.0
+
+structures:
+  # многоблочные жёсткие структуры (одно тело Jolt на всю постройку)
+  enabled: true
+  # максимум одновременно живых структур
+  max: 16
+  # сломал бревно в выживании — неопирающаяся часть дерева падает целиком
+  tree-felling: true
+  tree-max-blocks: 400
+  # начальная угловая скорость падения, рад/с
+  tree-tip-speed: 0.9
+  # сколько тиков дерево должно пролежать, прежде чем рассыпаться
+  tree-rest-ticks: 60
+  tree-max-life-ticks: 900
+  # брёвна рассыпаются физблоками вместо предметов
+  tree-shatter-physblocks: false
+  # /alf lift [радиус]
+  lift-max-blocks: 1500
+  lift-max-radius: 32
+  # хитбоксов (Interaction) на структуру; больше 200 блоков — только поверхность
+  max-hitboxes: 256
+  # порог удара (Δv, блоков/с) для звука/частиц
+  impact-threshold: 7.0
+  # при сильном ударе блоки у точки контакта откалываются физблоками
+  fracture: true
+  fracture-threshold: 14.0
+  fracture-max-blocks: 6
