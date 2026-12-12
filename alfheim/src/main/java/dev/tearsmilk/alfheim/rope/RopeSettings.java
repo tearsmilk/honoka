@@ -24,6 +24,9 @@ final class RopeSettings {
     double swingPump;
     double reelStep;
     double reach;
+    /** Картинка: максимум BlockDisplay на одну верёвку и на все верёвки сервера. */
+    int renderSegments;
+    int maxDisplays;
     Kind rope;
     Kind chain;
 
@@ -54,6 +57,8 @@ final class RopeSettings {
         s.swingPump = Math.max(0.0, c.getDouble("swing-pump", 0.02));
         s.reelStep = Math.max(0.05, c.getDouble("reel-step", 0.5));
         s.reach = Math.max(2.0, c.getDouble("reach", 6.0));
+        s.renderSegments = Math.max(2, Math.min(160, c.getInt("render-segments", 24)));
+        s.maxDisplays = Math.max(s.renderSegments, c.getInt("max-displays", 1536));
         s.rope = kind(c, "rope", 0.5, 0.08, Material.BROWN_WOOL);
         s.chain = kind(c, "chain", 0.6, 1.0, Material.IRON_CHAIN);
         return s;

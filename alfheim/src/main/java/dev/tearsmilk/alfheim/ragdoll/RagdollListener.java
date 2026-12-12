@@ -43,7 +43,8 @@ public final class RagdollListener implements Listener {
         if (player ? !s.players : !s.mobs) return;
         if (!RagdollManager.supportsMob(le)) return;
         RagdollManager.Doll d = dolls.spawnFromDeath(le, e.getDamageSource());
-        if (d == null || player || !s.hideMobBody) return;
+        // куклы нет (физика не готова, спавн отменён защитой) — тело моба не прячем
+        if (d == null || d.dead || player || !s.hideMobBody) return;
         // ванильное «падение набок» не показываем: тело моба убираем, дроп и опыт уже выпали
         le.setInvisible(true);
         Bukkit.getScheduler().runTask(plugin, le::remove);
@@ -62,6 +63,12 @@ public final class RagdollListener implements Listener {
 
     // ------------------------------------------------------------ захват
 
+    /*
+     * Взаимоисключение модулей: свою куклу обрабатываем всегда (бросить/отпустить), а новую хватаем/бьём,
+     * только если событие не отменено раньше (защита, инструмент «Верёвка») и игрок ничего не держит
+     * в других модулях — BlockManager.isBusy (сам рэгдолл в этот момент ничего не держит).
+     */
+
     @EventHandler(priority = EventPriority.LOW)
     public void onInteractEntity(PlayerInteractEntityEvent e) {
         Player p = e.getPlayer();
@@ -70,10 +77,18 @@ public final class RagdollListener implements Listener {
             if (e.getHand() == EquipmentSlot.HAND && !dolls.justGrabbed(p)) dolls.release(p);
             return;
         }
+        if (e.isCancelled()) return;
         RagdollManager.Hit h = dolls.hit(e.getRightClicked());
         if (h == null) return;
+        if (blocks.isHolding(p)) {
+            // ПКМ по кукле с физблоком в руках: клиент не пришлёт RIGHT_CLICK_AIR, отпускаем блок сами
+            e.setCancelled(true);
+            if (e.getHand() == EquipmentSlot.HAND && !blocks.justGrabbed(p)) blocks.release(p);
+            return;
+        }
+        if (blocks.isBusy(p)) return; // держит структуру/верёвку — клик тому модулю
         e.setCancelled(true);
-        if (e.getHand() != EquipmentSlot.HAND || blocks.isHolding(p)) return;
+        if (e.getHand() != EquipmentSlot.HAND) return;
         if (!p.hasPermission("alfheim.grab")) return;
         dolls.grab(p, h);
     }
@@ -86,13 +101,15 @@ public final class RagdollListener implements Listener {
             if (!dolls.justGrabbed(p)) dolls.throwHeld(p);
             return;
         }
+        if (e.isCancelled()) return;
         RagdollManager.Hit h = dolls.hit(e.getAttacked());
-        if (h == null || blocks.isHolding(p)) return; // с физблоком в руках — бросок блока (PhysListener)
+        if (h == null || blocks.isBusy(p)) return; // с чем-то в руках — бросок того (PhysListener и др.)
         e.setCancelled(true);
         if (!p.hasPermission("alfheim.grab")) return;
         dolls.punch(p, h, p.isSprinting() ? 1.6 : 1.0);
     }
 
+    /** Только для уже схваченной куклы; клики в воздух в Bukkit «отменены» всегда, поэтому без ignoreCancelled. */
     @EventHandler(priority = EventPriority.LOW)
     public void onInteract(PlayerInteractEvent e) {
         Player p = e.getPlayer();
@@ -104,7 +121,7 @@ public final class RagdollListener implements Listener {
         else if (a == Action.RIGHT_CLICK_AIR || a == Action.RIGHT_CLICK_BLOCK) dolls.release(p);
     }
 
-    @EventHandler(priority = EventPriority.LOW)
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onScroll(PlayerItemHeldEvent e) {
         Player p = e.getPlayer();
         if (!dolls.isHolding(p)) return;

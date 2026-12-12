@@ -24,6 +24,7 @@ final class SkinColors {
     private final JavaPlugin plugin;
     private final Map<String, Material[]> cache = new ConcurrentHashMap<>();
     private final Set<String> pending = ConcurrentHashMap.newKeySet();
+    private final Set<String> failed = ConcurrentHashMap.newKeySet();
     private volatile boolean stopped;
 
     SkinColors(JavaPlugin plugin) { this.plugin = plugin; }
@@ -56,6 +57,7 @@ final class SkinColors {
             if (onReady != null) onReady.accept(key);
             return;
         }
+        if (failed.contains(key) || failed.size() > 4096 && clearFailed()) return;
         if (!pending.add(key)) return;
         boolean slim = slim(p);
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
@@ -68,6 +70,7 @@ final class SkinColors {
                     }
                 }
             } catch (Throwable t) {
+                failed.add(key); // не долбить сервер повторно тем же адресом
                 plugin.getLogger().fine("[ragdoll] скин не скачан: " + t);
             } finally {
                 pending.remove(key);
@@ -77,16 +80,56 @@ final class SkinColors {
 
     void shutdown() { stopped = true; }
 
+    private boolean clearFailed() { failed.clear(); return false; }
+
+    /** Скины только с серверов Mojang; PNG скина — 64×64 или 64×32, файл не больше 64 КБ. */
+    private static final String HOST = "textures.minecraft.net";
+    private static final int MAX_BYTES = 64 * 1024;
+
     private static BufferedImage download(String url) throws Exception {
-        String u = url.startsWith("http://textures.minecraft.net/") ? "https://" + url.substring(7) : url;
-        HttpURLConnection c = (HttpURLConnection) URI.create(u).toURL().openConnection();
+        URI uri = URI.create(url);
+        String host = uri.getHost();
+        String scheme = uri.getScheme();
+        if (host == null || !host.equalsIgnoreCase(HOST) || uri.getPort() != -1 && uri.getPort() != 443 && uri.getPort() != 80
+                || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) || uri.getUserInfo() != null) {
+            throw new IllegalArgumentException("не текстура Mojang: " + host);
+        }
+        URI safe = new URI("https", null, HOST, -1, uri.getPath() == null || uri.getPath().isEmpty() ? "/" : uri.getPath(), null, null);
+        HttpURLConnection c = (HttpURLConnection) safe.toURL().openConnection();
+        c.setInstanceFollowRedirects(false);
         c.setConnectTimeout(5000);
         c.setReadTimeout(10000);
         c.setRequestProperty("User-Agent", "Alfheim");
-        try (InputStream in = c.getInputStream()) {
-            return ImageIO.read(in);
+        try {
+            if (c.getResponseCode() != 200) throw new java.io.IOException("HTTP " + c.getResponseCode());
+            long len = c.getContentLengthLong();
+            if (len > MAX_BYTES) throw new java.io.IOException("скин слишком большой: " + len);
+            byte[] data;
+            try (InputStream in = c.getInputStream()) {
+                data = in.readNBytes(MAX_BYTES + 1);
+            }
+            if (data.length > MAX_BYTES) throw new java.io.IOException("скин слишком большой");
+            return decode(data);
         } finally {
             c.disconnect();
+        }
+    }
+
+    /** Размеры проверяются по заголовку до декодирования пикселей (защита от «PNG-бомбы»). */
+    private static BufferedImage decode(byte[] data) throws java.io.IOException {
+        try (javax.imageio.stream.ImageInputStream in = ImageIO.createImageInputStream(new java.io.ByteArrayInputStream(data))) {
+            if (in == null) throw new java.io.IOException("нет потока изображения");
+            java.util.Iterator<javax.imageio.ImageReader> it = ImageIO.getImageReaders(in);
+            if (!it.hasNext()) throw new java.io.IOException("не изображение");
+            javax.imageio.ImageReader r = it.next();
+            try {
+                r.setInput(in, true, true);
+                int w = r.getWidth(0), h = r.getHeight(0);
+                if (w != 64 || h != 64 && h != 32) throw new java.io.IOException("размер скина " + w + "x" + h);
+                return r.read(0);
+            } finally {
+                r.dispose();
+            }
         }
     }
 
