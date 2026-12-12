@@ -311,8 +311,8 @@ public final class BlockManager {
         for (PhysBlock pb : blocks) {
             if (pb.body < 0) continue;
             List<Player> ps = playersBy.get(pb.pw.world);
-            boolean near = false;
-            if (ps != null) {
+            boolean near = c.parkDistance <= 0;
+            if (!near && ps != null) {
                 for (Player p : ps) {
                     double dx = p.getX() - pb.x, dz = p.getZ() - pb.z;
                     if (dx * dx + dz * dz <= park2) { near = true; break; }
