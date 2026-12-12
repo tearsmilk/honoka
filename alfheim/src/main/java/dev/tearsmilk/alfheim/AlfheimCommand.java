@@ -22,6 +22,7 @@ import org.bukkit.util.Vector;
 public final class AlfheimCommand implements TabExecutor {
     private static final List<String> SUBS = List.of("spawn", "spawnat", "convert", "wand", "explode",
             "gravity", "solidify", "clear", "stats", "reload", "lift", "structures", "rope", "chain", "ropes", "ragdoll");
+    private static final int MAX_SPAWN = 512;
     private final Alfheim plugin;
 
     AlfheimCommand(Alfheim plugin) { this.plugin = plugin; }
@@ -61,7 +62,12 @@ public final class AlfheimCommand implements TabExecutor {
                 Material m = a.length > 5 ? Material.matchMaterial(a[5]) : Material.OAK_PLANKS;
                 int n = a.length > 6 ? parseInt(a[6], 1) : 1;
                 if (m == null || !m.isBlock()) { msg(s, "<red>нет такого блока"); return true; }
-                int made = spawnMany(bm, w, Double.parseDouble(a[2]), Double.parseDouble(a[3]), Double.parseDouble(a[4]), m, n);
+                double x = parseDouble(a[2], Double.NaN), y = parseDouble(a[3], Double.NaN), z = parseDouble(a[4], Double.NaN);
+                if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) { msg(s, "<red>координаты — конечные числа"); return true; }
+                if (y < w.getMinHeight() || y > w.getMaxHeight() + 64 || !w.getWorldBorder().isInside(new Location(w, x, y, z))) {
+                    msg(s, "<red>точка вне мира"); return true;
+                }
+                int made = spawnMany(bm, w, x, y, z, m, n);
                 msg(s, "создано физблоков: <white>" + made);
             }
             case "convert" -> {
@@ -144,15 +150,19 @@ public final class AlfheimCommand implements TabExecutor {
         return true;
     }
 
-    private static int spawnMany(BlockManager bm, World w, double x, double y, double z, Material m, int n) {
+    private int spawnMany(BlockManager bm, World w, double x, double y, double z, Material m, int n) {
         int made = 0;
+        // не больше свободного места и разумного предела за одну команду
+        n = Math.max(0, Math.min(n, Math.min(MAX_SPAWN, plugin.runtime().cfg().maxBlocks - bm.count())));
+        if (n == 0) return 0;
         ThreadLocalRandom r = ThreadLocalRandom.current();
         int side = (int) Math.ceil(Math.cbrt(n));
         for (int i = 0; i < n; i++) {
             int ix = i % side, iz = (i / side) % side, iy = i / (side * side);
             double ox = n == 1 ? 0 : (ix - side / 2.0) * 1.05 + r.nextDouble(-0.05, 0.05);
             double oz = n == 1 ? 0 : (iz - side / 2.0) * 1.05 + r.nextDouble(-0.05, 0.05);
-            if (bm.spawn(w, x + ox, y + iy * 1.05, z + oz, m.createBlockData(), null, null) != null) made++;
+            if (bm.spawn(w, x + ox, y + iy * 1.05, z + oz, m.createBlockData(), null, null) == null) break;
+            made++;
         }
         return made;
     }

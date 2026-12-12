@@ -7,12 +7,20 @@ import dev.tearsmilk.alfheim.physics.PhysicsWorld;
 import io.papermc.paper.event.player.PrePlayerAttackEntityEvent;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Creeper;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Explosive;
+import org.bukkit.ExplosionResult;
+import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -44,6 +52,9 @@ public final class PhysListener implements Listener {
     private final PhysicsRuntime rt;
     private final BlockManager blocks;
 
+    /** Тик последнего удара по физблоку — чтобы следом идущий LEFT_CLICK_AIR не дал ударную волну. */
+    private final Map<UUID, Long> lastAttack = new HashMap<>();
+
     PhysListener(Alfheim plugin, PhysicsRuntime rt, BlockManager blocks) {
         this.plugin = plugin;
         this.rt = rt;
@@ -62,8 +73,11 @@ public final class PhysListener implements Listener {
         if (!p.hasPermission("alfheim.grab")) return;
         if (blocks.held(p) == pb) {
             if (!blocks.justGrabbed(p)) blocks.release(p);
-        } else if (p.isSneaking() && p.getGameMode() != org.bukkit.GameMode.ADVENTURE) {
-            blocks.solidify(pb);
+        } else if (p.isSneaking() && (p.hasPermission("alfheim.admin") || p.getGameMode() == org.bukkit.GameMode.CREATIVE)) {
+            // поставить обратно: только админ или креатив (иначе — обход защиты и «недобываемые» блоки)
+            blocks.solidifyBy(p, pb);
+        } else if (!blocks.isHolding(p) && blocks.isBusy(p)) {
+            // держит рэгдолл/структуру/верёвку — второй захват не даём
         } else {
             blocks.grab(p, pb);
         }
@@ -80,6 +94,7 @@ public final class PhysListener implements Listener {
         }
         if (pb == null) return;
         e.setCancelled(true);
+        lastAttack.put(p.getUniqueId(), blocks.currentTick());
         if (!p.hasPermission("alfheim.grab")) return;
         if (blocks.currentTick() - pb.lastHitTick() < 3) return;
         double mul = p.isSprinting() ? 1.6 : 1.0;
@@ -104,6 +119,15 @@ public final class PhysListener implements Listener {
             return;
         }
         if (!Wand.is(e.getItem()) || !p.hasPermission("alfheim.admin")) return;
+        // клик уже использован другим обработчиком (бросок куклы/структуры) или запрещён защитой.
+        // Клики в воздух приходят с useInteractedBlock=DENY, поэтому для них смотрим только useItemInHand.
+        if (e.useItemInHand() == Event.Result.DENY) return;
+        if ((a == Action.LEFT_CLICK_BLOCK || a == Action.RIGHT_CLICK_BLOCK) && e.useInteractedBlock() == Event.Result.DENY) return;
+        // держит что-то в другом модуле — посох молчит
+        if (blocks.isBusy(p)) return;
+        // взмах руки после удара по сущности — не волна
+        Long la = lastAttack.get(p.getUniqueId());
+        if (la != null && blocks.currentTick() - la <= 1) return;
         e.setCancelled(true);
         if (a == Action.RIGHT_CLICK_BLOCK && e.getClickedBlock() != null) {
             Block b = e.getClickedBlock();
@@ -143,28 +167,44 @@ public final class PhysListener implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent e) {
         blocks.removePlayer(e.getPlayer().getUniqueId());
+        lastAttack.remove(e.getPlayer().getUniqueId());
     }
 
     // ------------------------------------------------------------ взрывы
+    //
+    // Конвертация — на MONITOR и только если взрыв не отменён: защита/регенерация/логгеры на
+    // HIGHEST уже отработали, blockList окончательный. Список НЕ меняем (на MONITOR нельзя):
+    // convert() сам ставит AIR, а ваниль после события пропускает воздух (ни дропа, ни
+    // повторного разрушения). Логгеры видят полный список взорванных блоков.
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEntityExplode(EntityExplodeEvent e) {
-        explode(e.getLocation(), e.blockList(), e.getYield());
+        explode(e.getLocation(), e.blockList(), power(e.getEntity()), e.getExplosionResult());
     }
 
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBlockExplode(BlockExplodeEvent e) {
-        explode(e.getBlock().getLocation().add(0.5, 0.5, 0.5), e.blockList(), e.getYield());
+        // кровать/якорь возрождения — сила 5
+        explode(e.getBlock().getLocation().add(0.5, 0.5, 0.5), e.blockList(), 5.0, e.getExplosionResult());
     }
 
-    private void explode(Location c, List<Block> list, float yield) {
+    /** Сила (радиус) настоящего взрыва: TNT 4, крипер 3/6, гаст 1, заряд ветра ~1.2. */
+    private static double power(Entity en) {
+        if (en instanceof Creeper cr) return Math.max(1, cr.getExplosionRadius()) * (cr.isPowered() ? 2.0 : 1.0);
+        if (en instanceof Explosive ex) return Math.max(0.5, ex.getYield());
+        return 4.0;
+    }
+
+    private void explode(Location c, List<Block> list, double power, ExplosionResult result) {
         if (!rt.ready()) return;
         Settings s = rt.cfg();
-        double power = 4.0;
-        double radius = Math.max(3.0, power * s.explosionPushMul);
-        blocks.blast(c.getWorld(), c.getX(), c.getY(), c.getZ(), radius, 18 * s.explosionPower);
+        double k = Math.min(2.0, power / 4.0); // относительно TNT
+        double radius = Math.max(1.5, power * s.explosionPushMul);
+        blocks.blast(c.getWorld(), c.getX(), c.getY(), c.getZ(), radius, 18 * s.explosionPower * k);
         PhysicsWorld pw = rt.world(c.getWorld());
         for (Block b : list) pw.collision.markDirtyBlock(b.getX(), b.getY(), b.getZ());
+        // заряд ветра (TRIGGER_BLOCK) и KEEP блоки не ломают — ничего не оживляем
+        if (result != ExplosionResult.DESTROY && result != ExplosionResult.DESTROY_WITH_DECAY) return;
         if (!s.explosions || s.explosionMaxBlocks <= 0 || list.isEmpty()) return;
         List<Block> pick = new ArrayList<>(list);
         Collections.shuffle(pick);
@@ -176,13 +216,10 @@ public final class PhysListener implements Listener {
             if (m == Material.TNT || !m.isSolid()) continue;
             double dx = b.getX() + 0.5 - c.getX(), dy = b.getY() + 0.5 - c.getY(), dz = b.getZ() + 0.5 - c.getZ();
             double d = Math.sqrt(dx * dx + dy * dy + dz * dz) + 0.3;
-            double sp = 16.0 * s.explosionPower / Math.sqrt(d);
+            double sp = 16.0 * s.explosionPower * Math.sqrt(k) / Math.sqrt(d);
             Vector v = new Vector(dx / d * sp, dy / d * sp + 6 + r.nextDouble(4), dz / d * sp);
             Vector w = new Vector(r.nextGaussian() * 8, r.nextGaussian() * 8, r.nextGaussian() * 8);
-            if (blocks.convert(b, v, w) != null) {
-                list.remove(b);
-                n++;
-            }
+            if (blocks.convert(b, v, w) != null) n++;
         }
     }
 
@@ -245,9 +282,14 @@ public final class PhysListener implements Listener {
         if (pw != null) pw.collision.chunkLoaded(e.getChunk().getX(), e.getChunk().getZ());
     }
 
-    @EventHandler
+    /**
+     * MONITOR и только если выгрузку не отменили: чанки ещё загружены — физблоки возвращаются
+     * в мир настоящими блоками, затем удаляется мир Jolt. PhysListener регистрируется последним
+     * (см. Alfheim#onEnable), поэтому на MONITOR куклы/структуры успевают убраться раньше.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onWorldUnload(WorldUnloadEvent e) {
-        blocks.removeWorld(e.getWorld());
+        blocks.solidifyWorld(e.getWorld());
         rt.removeWorld(e.getWorld());
     }
 }

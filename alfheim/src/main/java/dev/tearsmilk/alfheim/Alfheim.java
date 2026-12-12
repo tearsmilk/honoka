@@ -37,7 +37,6 @@ public final class Alfheim extends JavaPlugin {
         }
         blocks = new BlockManager(this, runtime);
         blocks.cleanupStray();
-        Bukkit.getPluginManager().registerEvents(new PhysListener(this, runtime, blocks), this);
         structures = new StructureManager(this, runtime, blocks);
         blocks.addModule(structures);
         Bukkit.getPluginManager().registerEvents(new StructureListener(structures, blocks), this);
@@ -47,6 +46,9 @@ public final class Alfheim extends JavaPlugin {
         ragdolls = new RagdollManager(this, runtime, blocks, getConfig());
         blocks.addModule(ragdolls);
         Bukkit.getPluginManager().registerEvents(new RagdollListener(this, ragdolls, blocks), this);
+        // последним: при одинаковом приоритете (MONITOR выгрузки мира) модули убирают свои тела
+        // раньше, чем PhysListener вернёт физблоки и удалит мир Jolt
+        Bukkit.getPluginManager().registerEvents(new PhysListener(this, runtime, blocks), this);
         AlfheimCommand cmd = new AlfheimCommand(this);
         var pc = getCommand("alfheim");
         if (pc != null) { pc.setExecutor(cmd); pc.setTabCompleter(cmd); }

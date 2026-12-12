@@ -28,6 +28,14 @@ public final class PhysBlock {
     final Quaternionf sentRot = new Quaternionf();
     boolean parked;
     boolean waiting;
+    /** Тело реально деактивировано нами (parked/waiting); скорости сохранены в f*. */
+    boolean frozenBody;
+    float fvx, fvy, fvz, fwx, fwy, fwz;
+    /** Физблок получен из блока мира (convert), а не создан командой. */
+    boolean fromWorld;
+    /** Кто последним бросил/ударил блок (для источника урона и самоповреждения). */
+    UUID lastToucher;
+    long lastTouch = Long.MIN_VALUE / 2;
     boolean asleep;
     UUID holder;
     long lastImpact;
