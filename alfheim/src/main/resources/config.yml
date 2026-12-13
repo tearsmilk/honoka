@@ -1,0 +1,142 @@
+# Alfheim — физическое ядро на Jolt Physics
+physics:
+  # гравитация, блоков/с² (ванильная ~32, игровое ощущение 20-28)
+  gravity: 24.0
+  substeps: 2
+  # потоков Jolt (0 = авто: min(4, ядра/2))
+  threads: 0
+  max-bodies: 6000
+  linear-damping: 0.05
+  angular-damping: 0.08
+  # макс. скорость тела, блоков/с
+  max-speed: 60.0
+  # секций мира (16³), которые можно перестроить за тик
+  section-builds-per-tick: 6
+  # проверка секций на изменения (хэш) за тик
+  section-verify-per-tick: 4
+  # через сколько тиков неиспользуемая секция выгружается
+  section-idle-ticks: 600
+
+blocks:
+  # максимум живых физблоков на сервере
+  max: 800
+  # тела дальше этого расстояния от игроков замораживаются (0 = никогда)
+  park-distance: 96
+  # толкание физблоков игроками
+  player-push: true
+  # порог удара (изменение скорости, блоков/с) для звука/частиц
+  impact-threshold: 6.0
+
+hold:
+  distance: 3.0
+  min-distance: 1.5
+  max-distance: 8.0
+  # жёсткость удержания (1/с) и потолок скорости, блоков/с
+  force: 14.0
+  max-speed: 30.0
+  # отпустить, если блок застрял дальше этого от точки удержания
+  break-distance: 6.0
+  throw-speed: 24.0
+  punch-speed: 7.0
+
+explosions:
+  # взрывы превращают блоки в летящие физблоки
+  enabled: true
+  max-blocks: 80
+  power: 1.0
+  # радиус толчка существующих физблоков = сила взрыва * это
+  push-radius-mul: 2.0
+
+structures:
+  # многоблочные жёсткие структуры (одно тело Jolt на всю постройку)
+  enabled: true
+  # максимум одновременно живых структур
+  max: 16
+  # сломал бревно в выживании — неопирающаяся часть дерева падает целиком
+  tree-felling: true
+  tree-max-blocks: 400
+  # начальная угловая скорость падения, рад/с
+  tree-tip-speed: 0.9
+  # сколько тиков дерево должно пролежать, прежде чем рассыпаться
+  tree-rest-ticks: 60
+  tree-max-life-ticks: 900
+  # брёвна рассыпаются физблоками вместо предметов
+  tree-shatter-physblocks: false
+  # /alf lift [радиус]
+  lift-max-blocks: 1500
+  lift-max-radius: 32
+  # хитбоксов (Interaction) на структуру; больше 200 блоков — только поверхность
+  max-hitboxes: 256
+  # порог удара (Δv, блоков/с) для звука/частиц
+  impact-threshold: 7.0
+  # при сильном ударе блоки у точки контакта откалываются физблоками
+  fracture: true
+  fracture-threshold: 14.0
+  fracture-max-blocks: 6
+ropes:
+  # максимум верёвок/цепей на сервере и длина одной, блоков
+  max: 64
+  max-length: 48.0
+  # запас длины при натяжении между двумя точками (1.0 — внатяг)
+  slack: 1.03
+  # решатель Верле: подшагов за тик, итераций ограничений длины, затухание за тик
+  substeps: 4
+  iterations: 16
+  damping: 0.985
+  # столкновение узлов с блоками мира
+  collision: true
+  collision-radius: 0.08
+  friction: 0.5
+  # жёсткость натяжения (доля ошибки длины, исправляемая за тик) и потолок поправки, блоков/с
+  stiffness: 0.35
+  max-correction: 10.0
+  # растяжение, ниже которого верёвка считается провисшей
+  taut-slop: 0.04
+  # верёвка рвётся при растяжении больше этого (+25% длины)
+  break-stretch: 8.0
+  # раскачка на W и шаг длины колесом
+  swing-pump: 0.02
+  reel-step: 0.5
+  # дальность выбора верёвки взглядом
+  reach: 6.0
+  # вид: шаг сегмента, толщина картинки, блок BlockDisplay
+  rope-segment: 0.5
+  rope-thickness: 0.08
+  rope-block: brown_wool
+  chain-segment: 0.6
+  chain-thickness: 1.0
+  chain-block: iron_chain
+  # максимум сегментов-картинок на верёвку и BlockDisplay на все верёвки
+  render-segments: 24
+  max-displays: 1536
+ragdolls:
+  # кукла при смерти (игроки и мобы-гуманоиды: зомби, скелеты, иллагеры, пиглины…)
+  on-death: true
+  players: true
+  mobs: true
+  # убирать тело моба сразу (вместо ванильного падения набок)
+  hide-mob-body: true
+  # время жизни куклы, тиков; потом — «пуф»
+  lifetime-ticks: 400
+  # время жизни куклы из /alf ragdoll
+  command-lifetime-ticks: 1200
+  # максимум кукол на сервере (старые исчезают)
+  max: 30
+  # скорость отлёта от удара и от взрыва, блоков/с
+  launch-speed: 7.0
+  explosion-launch: 14.0
+  # красить тело под скин игрока (скачивается PNG скина с textures.minecraft.net)
+  skin-colors: true
+
+dynamite:
+  # динамитная шашка: снежок с моделью свечи, взрыв при попадании (/alf dynamite)
+  enabled: true
+  # сила одного взрыва (TNT = 4) и сколько взрывов разом (2 = «как 2 TNT»)
+  power: 4.0
+  explosions: 2
+  fire: false
+  break-blocks: true
+  # множитель скорости броска (снежок = 1.0)
+  throw-speed-mul: 1.0
+  # крафт: 2 пороха + бумага + нить = 2 шашки
+  recipe: true

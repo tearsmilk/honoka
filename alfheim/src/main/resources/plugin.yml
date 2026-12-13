@@ -1,0 +1,16 @@
+name: Alfheim
+version: '${project.version}'
+main: dev.tearsmilk.alfheim.Alfheim
+api-version: '26.3'
+author: tearsmilk
+description: 'Выжимка 26.3'
+commands:
+  alfheim:
+    description: Alfheim — физика и выжимка 26.3
+    aliases: [alf]
+    permission: alfheim.admin
+permissions:
+  alfheim.admin:
+    default: op
+  alfheim.grab:
+    default: true
