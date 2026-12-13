@@ -127,3 +127,16 @@ ragdolls:
   explosion-launch: 14.0
   # красить тело под скин игрока (скачивается PNG скина с textures.minecraft.net)
   skin-colors: true
+
+dynamite:
+  # динамитная шашка: снежок с моделью свечи, взрыв при попадании (/alf dynamite)
+  enabled: true
+  # сила одного взрыва (TNT = 4) и сколько взрывов разом (2 = «как 2 TNT»)
+  power: 4.0
+  explosions: 2
+  fire: false
+  break-blocks: true
+  # множитель скорости броска (снежок = 1.0)
+  throw-speed-mul: 1.0
+  # крафт: 2 пороха + бумага + нить = 2 шашки
+  recipe: true

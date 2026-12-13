@@ -21,12 +21,15 @@ public final class Alfheim extends JavaPlugin {
     private RopeManager ropes;
     private RagdollManager ragdolls;
     private BukkitTask task;
+    private dev.tearsmilk.alfheim.dynamite.DynamiteManager dynamite;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
         settings = Settings.load(getConfig());
         Wand.init(this);
+        dynamite = new dev.tearsmilk.alfheim.dynamite.DynamiteManager(this);
+        Bukkit.getPluginManager().registerEvents(dynamite, this);
         runtime = new PhysicsRuntime(this, settings);
         long t0 = System.nanoTime();
         if (runtime.init()) {
@@ -64,6 +67,7 @@ public final class Alfheim extends JavaPlugin {
     @Override
     public void onDisable() {
         if (task != null) task.cancel();
+        if (dynamite != null) dynamite.shutdown();
         if (blocks != null) {
             try { blocks.shutdownModules(); } catch (Throwable t) { getLogger().warning("modules: " + t); }
             try { blocks.solidifyAll(); } catch (Throwable t) { getLogger().warning("solidify: " + t); }
@@ -73,6 +77,7 @@ public final class Alfheim extends JavaPlugin {
 
     void reloadSettings() {
         reloadConfig();
+        if (dynamite != null) dynamite.reload();
         settings = Settings.load(getConfig());
         if (runtime != null) runtime.reconfigure(settings);
         if (ragdolls != null) ragdolls.reload(getConfig());
@@ -80,6 +85,7 @@ public final class Alfheim extends JavaPlugin {
 
     public PhysicsRuntime runtime() { return runtime; }
     public BlockManager blocks() { return blocks; }
+    public dev.tearsmilk.alfheim.dynamite.DynamiteManager dynamite() { return dynamite; }
     public StructureManager structures() { return structures; }
     public RopeManager ropes() { return ropes; }
     public RagdollManager ragdolls() { return ragdolls; }

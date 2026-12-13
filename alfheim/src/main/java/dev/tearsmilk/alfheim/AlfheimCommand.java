@@ -21,7 +21,7 @@ import org.bukkit.util.Vector;
 
 public final class AlfheimCommand implements TabExecutor {
     private static final List<String> SUBS = List.of("spawn", "spawnat", "convert", "wand", "explode",
-            "gravity", "solidify", "clear", "stats", "reload", "lift", "structures", "rope", "chain", "ropes", "ragdoll");
+            "gravity", "solidify", "clear", "stats", "reload", "lift", "structures", "rope", "chain", "ropes", "ragdoll", "dynamite");
     private static final int MAX_SPAWN = 512;
     private final Alfheim plugin;
 
@@ -83,6 +83,14 @@ public final class AlfheimCommand implements TabExecutor {
                 list.sort((x, y) -> Integer.compare(x.getY(), y.getY()));
                 for (Block b : list) if (bm.convert(b, null, null) != null) made++;
                 msg(s, "оживлено блоков: <white>" + made);
+            }
+            case "dynamite" -> {
+                int n = a.length > 1 ? parseInt(a[1], 16) : 16;
+                Player target = a.length > 2 ? Bukkit.getPlayerExact(a[2]) : (s instanceof Player pp ? pp : null);
+                if (target == null) { msg(s, "<red>кому? /alf dynamite [кол-во] [игрок]"); return true; }
+                int left = Math.max(1, Math.min(640, n));
+                while (left > 0) { int k = Math.min(16, left); target.getInventory().addItem(dev.tearsmilk.alfheim.dynamite.DynamiteItem.create(k)); left -= k; }
+                msg(s, "выдано шашек: <white>" + Math.max(1, Math.min(640, n)) + "</white> → " + target.getName());
             }
             case "wand" -> {
                 if (!(s instanceof Player p)) { msg(s, "только игрок"); return true; }

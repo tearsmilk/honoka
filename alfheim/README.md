@@ -22,5 +22,8 @@
 `spawn [блок] [кол-во]`, `spawnat <мир> <x> <y> <z> [блок] [кол-во]`, `convert [радиус]`, `wand`, `explode [сила]`,
 `gravity [g]`, `solidify`, `clear`, `stats`, `reload`, `rope`, `chain`, `ropes [clear]`.
 
+## Динамит
+`/alf dynamite [кол-во] [игрок]` или крафт (2 пороха + бумага + нить = 2 шашки). Снежок с моделью свечи; в полёте — крутящаяся связка горящих свечей (BlockDisplay), при попадании в блок или моба — 2 взрыва силой 4 (как 2 TNT), блоки разлетаются физблоками. Настройки — секция `dynamite` в config.yml.
+
 ## Сборка
 Java 25 + Maven: `mvn package` → `target/Alfheim-api-200.jar`.
